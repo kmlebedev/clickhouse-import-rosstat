@@ -2130,20 +2130,26 @@ async def check(params, server_log):
             bond_fx_rows = result_rows(bond_fx)
             bond_fx_n = bond_fx_rows[0].get("n") if bond_fx_rows else None
             bond_fx_ok = bond_fx_rows[0].get("ok") if bond_fx_rows else None
+            if bond_fx_rows is None:
+                bond_fx_detail = (f"витрина не читается: {bond_fx[:200]} — прогнать "
+                                  "make import STAT=bond_yield")
+            else:
+                bond_fx_detail = f"строк: {bond_fx_n}, ok: {bond_fx_ok}"
             failed += not expect("витрина v_corporate_fx_bond_yield: валютные корпоративные бумаги",
                                  bool(bond_fx_rows) and (bond_fx_n or 0) > 0,
-                                 f"строк: {bond_fx_n}, ok: {bond_fx_ok} — прогнать "
-                                 "make import STAT=bond_yield" if bond_fx_rows is None
-                                 else f"строк: {bond_fx_n}, ok: {bond_fx_ok}")
+                                 bond_fx_detail)
             bond_top = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_corporate_fx_bond_top"}))
             bond_top_rows = result_rows(bond_top)
             bond_top_n = bond_top_rows[0].get("n") if bond_top_rows else None
+            if bond_top_rows is None:
+                bond_top_detail = f"витрина не читается: {bond_top[:200]}"
+            else:
+                bond_top_detail = (f"строк: {bond_top_n}; 0 — нет ok/traded (локально без Transaq — "
+                                   "ожидаемо), staging — сверить top-20")
             failed += not expect("витрина v_corporate_fx_bond_top читается",
                                  bond_top_rows is not None,
-                                 f"строк: {bond_top_n}; 0 — нет ok/traded (локально без Transaq — "
-                                 "ожидаемо), staging — сверить top-20" if bond_top_rows is not None
-                                 else bond_top[:200])
+                                 bond_top_detail)
             bond_yield_catalog = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_yield_daily'"}))
             bond_yield_catalog_rows = result_rows(bond_yield_catalog)
