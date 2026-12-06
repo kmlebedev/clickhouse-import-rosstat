@@ -120,7 +120,7 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | `transaq-clickhouse-exporter` |
-| Статус | 🔶 In Progress — `bond_liquidity`, таблица `bond_liquidity_daily`, витрина `v_bond_liquidity` |
+| Статус | 🔶 In Review — PR [#637](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/637); локальная приёмка 2026-12-07: 3046 бумаг, живые bid/ask ждут Transaq-подписку |
 | Issue | [#378](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/378) |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-07-bond-liquidity-design.md), [plan](superpowers/plans/2026-12-07-bond-liquidity.md) |
