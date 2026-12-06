@@ -141,12 +141,14 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	return count, errors.Join(allErrs...)
 }
 
+const readScheduleStatesQuery = `SELECT secid,
+       argMax(issue_hash, updated_at) AS latest_hash,
+       max(updated_at) AS latest_updated_at
+FROM moex_bond_cashflows FINAL
+GROUP BY secid`
+
 func readScheduleStates(ctx context.Context, conn driver.Conn) (map[string]scheduleState, error) {
-	rows, err := conn.Query(ctx, `SELECT secid,
-       argMax(issue_hash, updated_at) AS issue_hash,
-       max(updated_at) AS updated_at
-FROM `+moexBondCashflowsTable+` FINAL
-GROUP BY secid`)
+	rows, err := conn.Query(ctx, readScheduleStatesQuery)
 	if err != nil {
 		return nil, err
 	}

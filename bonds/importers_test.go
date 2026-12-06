@@ -89,6 +89,20 @@ func TestDaguStepMatchesImporterName(t *testing.T) {
 	}
 }
 
+func TestReadScheduleStatesQueryHasNoAggregateAliasCollision(t *testing.T) {
+	for _, want := range []string{
+		"argMax(issue_hash, updated_at) AS latest_hash",
+		"max(updated_at) AS latest_updated_at",
+	} {
+		if !strings.Contains(readScheduleStatesQuery, want) {
+			t.Fatalf("cache query does not contain %q:\n%s", want, readScheduleStatesQuery)
+		}
+	}
+	if strings.Contains(readScheduleStatesQuery, "AS updated_at") {
+		t.Fatalf("cache query aliases max(updated_at) back to updated_at and ClickHouse nests aggregates:\n%s", readScheduleStatesQuery)
+	}
+}
+
 func TestFetchBoardAndBondizationOverHTTP(t *testing.T) {
 	boardBody, err := os.ReadFile(filepath.Join("testdata", "tqcb_securities.json"))
 	if err != nil {
