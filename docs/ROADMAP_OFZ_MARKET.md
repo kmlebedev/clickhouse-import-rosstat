@@ -92,7 +92,10 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | — |
-| Статус | ❌ |
+| Статус | 🔶 In Progress — research 2026-12-07: phase-1 GO (MOEX/Transaq + ACRA), полные финансы/события — NO-GO; Q&A: определение ВДО |
+| Issue | [#377](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/377) |
+| Роль | `role:research` (handoff phase 1 — `role:go`) |
+| Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) |
 
 **Цель.** Собрать вселенную коротких по дюрации ВДО и данные эмитентов для внешнего комплаенс-контура.
 
@@ -113,6 +116,8 @@
 - нет рекомендаций «покупать/не покупать».
 
 **Не делать:** не подменять отсутствующий рейтинг оценкой модели; `NULL` — явный статус.
+
+**Research 2026-12-07.** Phase 1 — GO: MOEX/Transaq уже дают вселенную/график/ликвидность, ACRA — структурированный JSON (1 680 ISIN, 916 активных, 525 активных корпоративных; 49/50 выборочных ISIN совпали). Полный критерий приёмки в одном Go-пункте — NO-GO: Expert RA/NRA/NKR не дали bulk-фида, e-disclosure — semi-automatic капча и 3 эмитента, ФНС — сессия/токен, news_watch — история вперёд без таксономии. Точное определение ВДО (`LISTLEVEL=3` = 1 951 бумага; ACRA ≤BB+ = 17, ≤BBB− = 61) — Q&A владельцу; `v_vdo_issuer` phase 1 должна отдавать `rating`/`rating_status`/`vdo_candidate`/`vdo_rule`, не выдавая proxy за точную вселенную.
 
 ### `ofz-market/1.3` — Микроструктура рынка ОФЗ/ВДО
 
