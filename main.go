@@ -11,6 +11,7 @@ import (
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/bea"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/bls"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/bold"
+	_ "github.com/kmlebedev/clickhouse-import-rosstat/bonds"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/calendar"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/cbr"
 	"github.com/kmlebedev/clickhouse-import-rosstat/chimport"

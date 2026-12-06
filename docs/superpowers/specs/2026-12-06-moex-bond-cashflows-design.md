@@ -82,6 +82,9 @@ SELECT secid, isin, board, short_name, instrument_type, currency,
 FROM moex_bond_cashflows FINAL
 ```
 
+Витрина фильтрует только последнюю версию графика: `argMax(issue_hash, updated_at)`
+по `secid`, иначе старые строки изменённого графика остались бы видны после
+`ReplacingMergeTree` (он заменяет совпавшие ключи, но не удаляет исчезнувшие даты).
 Комментарии таблицы и колонок — в `bonds/views.go`; `GRANT SELECT` — `sql/mcp_kimi_reader.sql`. Сырая `moex_bond_cashflows` агенту не выдаётся.
 
 Каталог `series_catalog`:

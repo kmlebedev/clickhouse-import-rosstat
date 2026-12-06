@@ -2037,6 +2037,52 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_ofz_issue_denied
                                  else raw_ofz_issue[:200])
 
+            # Календарь купонов/амортизации/оферт MOEX (пункт ofz-market/1.4,
+            # issue #379): витрина читается, содержит купоны и хотя бы одно
+            # погашение/амортизацию; каталог описывает 4 метрики; сырая таблица
+            # закрыта. Пустая витрина — не «ноль», а непрогнанный bondization.
+            bond_cashflows = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(secid) AS secids, "
+                "countIf(kind = 'coupon') AS coupons, "
+                "countIf(kind IN ('amortization', 'maturity')) AS principal, "
+                "min(date) AS first, max(date) AS last FROM v_bond_cashflow_calendar"}))
+            bond_cashflows_rows = result_rows(bond_cashflows)
+            bond_cashflows_n = bond_cashflows_rows[0].get("n") if bond_cashflows_rows else None
+            bond_cashflows_secids = bond_cashflows_rows[0].get("secids") if bond_cashflows_rows else None
+            bond_cashflows_coupons = bond_cashflows_rows[0].get("coupons") if bond_cashflows_rows else None
+            bond_cashflows_principal = bond_cashflows_rows[0].get("principal") if bond_cashflows_rows else None
+            bond_cashflows_first = bond_cashflows_rows[0].get("first") if bond_cashflows_rows else None
+            bond_cashflows_last = bond_cashflows_rows[0].get("last") if bond_cashflows_rows else None
+            if bond_cashflows_rows is None:
+                bond_cashflows_detail = (f"витрина не читается: {bond_cashflows[:200]} — прогнать "
+                                         "make import STAT=moex_bond_cashflows")
+            else:
+                bond_cashflows_detail = (f"строк: {bond_cashflows_n}, выпусков: {bond_cashflows_secids}, "
+                                         f"купонов: {bond_cashflows_coupons}, погашений/амортизации: "
+                                         f"{bond_cashflows_principal}, {bond_cashflows_first} … {bond_cashflows_last}")
+                if (bond_cashflows_n or 0) == 0 or (bond_cashflows_coupons or 0) == 0 \
+                        or (bond_cashflows_principal or 0) == 0:
+                    bond_cashflows_detail += " — прогнать make import STAT=moex_bond_cashflows"
+            failed += not expect("витрина v_bond_cashflow_calendar: купоны и погашения",
+                                 bool(bond_cashflows_rows) and (bond_cashflows_n or 0) > 0
+                                 and (bond_cashflows_coupons or 0) > 0
+                                 and (bond_cashflows_principal or 0) > 0,
+                                 bond_cashflows_detail)
+            bond_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'moex_bond_cashflows'"}))
+            bond_catalog_rows = result_rows(bond_catalog)
+            bond_catalog_n = bond_catalog_rows[0].get("n") if bond_catalog_rows else None
+            failed += not expect("каталог moex_bond_cashflows: 4 метрики",
+                                 bond_catalog_n == 4,
+                                 f"рядов: {bond_catalog_n}, want 4 — прогнать "
+                                 "make import STAT=moex_bond_cashflows")
+            raw_bond_cashflows = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM moex_bond_cashflows"}))
+            raw_bond_denied = "ACCESS_DENIED" in raw_bond_cashflows or "Not enough privileges" in raw_bond_cashflows
+            failed += not expect("сырая moex_bond_cashflows закрыта", raw_bond_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_bond_denied
+                                 else raw_bond_cashflows[:200])
+
             for table, label in (("minfin_ofz_auction", "аукционы ОФЗ"),
                                  ("minfin_debt_stock", "запас внутреннего/внешнего долга и ОФЗ"),
                                  ("minfin_debt_service", "обслуживание и факт заимствований")):
