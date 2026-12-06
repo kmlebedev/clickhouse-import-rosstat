@@ -120,7 +120,10 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | `transaq-clickhouse-exporter` |
-| Статус | ❌ |
+| Статус | 🔶 In Progress — `bond_liquidity`, таблица `bond_liquidity_daily`, витрина `v_bond_liquidity` |
+| Issue | [#378](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/378) |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-07-bond-liquidity-design.md), [plan](superpowers/plans/2026-12-07-bond-liquidity.md) |
 
 **Цель.** Витрина `v_bond_liquidity` для оценки execution и ликвидности.
 
@@ -337,6 +340,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 |---|---|---|
 | `v_ofz_issue_analytics` | view | выпуск-уровневая аналитика ОФЗ |
 | `v_vdo_issuer` | view | вселенная ВДО и эмитент |
+| `bond_liquidity_daily` | table | дневной снимок ликвидности и исполнения |
 | `v_bond_liquidity` | view | ликвидность и микроструктура |
 | `v_bond_cashflow_calendar` | view | купоны, амортизация, оферты |
 | `v_bond_yield` | view | фактическая доходность к погашению/оферте по выпуску |
