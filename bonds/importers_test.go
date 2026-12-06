@@ -25,6 +25,7 @@ func TestMoexBondCashflowsDDL(t *testing.T) {
 		"amount_rub Nullable(Float64)",
 		"price Nullable(Float64)",
 		"issue_hash String",
+		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),",
 		"ReplacingMergeTree(updated_at)",
 		"ORDER BY (secid, kind, cashflow_date, offer_type)",
 	} {
@@ -162,7 +163,7 @@ func TestBondYieldDDL(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS %s",
 		"date Date",
 		"secid LowCardinality(String)",
-		"currency LowCardinality(String)",
+		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),",
 		"maturity_date Nullable(Date)",
 		"yield_date_type LowCardinality(String)",
 		"clean_price Nullable(Float64)",
@@ -365,5 +366,23 @@ func TestBuildBondYieldRowsUsesTransaqCurrencyAndPrice(t *testing.T) {
 	}
 	if row.MaturityDate.IsZero() || !row.MaturityDate.Equal(date(2027, time.January, 1)) {
 		t.Fatalf("maturity = %s", row.MaturityDate)
+	}
+}
+
+func TestCouponTypeMigrationsKeepDDLOrder(t *testing.T) {
+	for name, stmt := range map[string]string{
+		"moex_bond_cashflows": moexBondCashflowsMigrateCouponType,
+		"bond_yield_daily":    bondYieldMigrateCouponType,
+	} {
+		for _, want := range []string{"ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String)", "AFTER currency"} {
+			if !strings.Contains(stmt, want) {
+				t.Fatalf("%s migration %q does not contain %q", name, stmt, want)
+			}
+		}
+	}
+	for _, view := range []string{vBondCashflowCalendar.Select, vBondYield.Select, vCorporateFxBondYield.Select} {
+		if !strings.Contains(view, "coupon_type") {
+			t.Fatalf("view does not expose coupon_type:\n%s", view)
+		}
 	}
 }

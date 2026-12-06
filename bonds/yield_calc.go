@@ -36,6 +36,13 @@ const (
 	riskAmortizing    = "amortizing"
 	riskYieldOutlier  = "yield_outlier"
 	riskOfferAssumed  = "offer_price_assumed"
+	// riskFloatingAssumed: у флоатера в горизонт выбранной доходности попал
+	// больше чем один будущий купон — суммы после следующего это проекция MOEX
+	// по текущей ставке, и доходность посчитана при плоском купоне.
+	riskFloatingAssumed = "floating_coupon_assumed"
+	// riskIndexedNominal: линкер — номинал индексируется, а в графике он
+	// текущий; реальная доходность к погашению другая.
+	riskIndexedNominal = "indexed_nominal"
 
 	riskLevelHigh   = "high"
 	riskLevelMedium = "medium"
@@ -61,6 +68,8 @@ type bondYieldMeta struct {
 	// CalcDate — дата расчёта (МСК); settle — дата расчётов T+1. Устаревание
 	// цены меряется от CalcDate, чтобы выходные между ними не давали price_stale.
 	CalcDate time.Time
+	// CouponType — fixed / floating / indexed / "" из снимка MOEX.
+	CouponType string
 }
 
 type bondPrice struct {
@@ -434,12 +443,13 @@ func spreadBasisPoints(bid, ask *float64) *float64 {
 	return &spread
 }
 
-func finalizeBondYield(result bondYieldResult, settle, calcDate time.Time, price bondPrice,
+func finalizeBondYield(result bondYieldResult, settle, calcDate time.Time, couponType string, price bondPrice,
 	rows []cashflowRow, amortizing, assumedOffer bool) bondYieldResult {
 	result.SpreadBP = spreadBasisPoints(price.Bid, price.Ask)
 	result.LiquidityStatus = liquidityStatus(price)
 	putDate, _, hasPut := firstFutureOffer(rows, settle, "put")
 	result.RiskFlags = riskFlags(settle, calcDate, price, result, putDate, amortizing, hasPut, assumedOffer)
+	result.RiskFlags = append(result.RiskFlags, couponTypeFlags(couponType, settle, result, rows)...)
 	result.RiskLevel = riskLevel(result.RiskFlags)
 	return result
 }
@@ -539,14 +549,14 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if meta.FaceValue <= 0 {
 		result.CalculationStatus = calcStatusMissingSchedule
-		return finalizeBondYield(result, settle, calcDate, price, rows, false, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, false, false)
 	}
 	amortizing := hasFutureAmortization(rows, settle)
 
 	flows, unknownCoupons, cashflowCount, status := scheduleFlows(settle, rows)
 	if status != "" {
 		result.CalculationStatus = status
-		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, false)
 	}
 	if len(flows) == 0 {
 		if len(unknownCoupons) > 0 {
@@ -554,7 +564,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		} else {
 			result.CalculationStatus = calcStatusMissingSchedule
 		}
-		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, false)
 	}
 	redemption := false
 	for _, flow := range flows {
@@ -564,7 +574,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if !redemption {
 		result.CalculationStatus = calcStatusUnsupportedPerpetual
-		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, false)
 	}
 	result.CashflowCount = cashflowCount
 	maturityGap := scheduleGapStatus(rows, settle, meta.Maturity)
@@ -577,13 +587,13 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		} else {
 			result.CalculationStatus = calcStatusMissingAccrued
 		}
-		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, false)
 	}
 	result.AccruedInterest = &accrued
 
 	if price.Clean == nil || *price.Clean <= 0 {
 		result.CalculationStatus = calcStatusNoPrice
-		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, false)
 	}
 
 	dirty := *price.Clean*meta.FaceValue/100 + accrued
@@ -677,7 +687,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 			result.CurrentYield = &current
 		}
 	}
-	return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, assumedOffer)
+	return finalizeBondYield(result, settle, calcDate, meta.CouponType, price, rows, amortizing, assumedOffer)
 }
 
 func lastFlowDate(flows []bondScheduleFlow) time.Time {
@@ -749,6 +759,36 @@ func riskFlags(settle, calcDate time.Time, price bondPrice, result bondYieldResu
 	return flags
 }
 
+// couponTypeFlags помечает доходности, посчитанные на проекции MOEX, а не на
+// известных потоках: флоатер с несколькими будущими купонами в горизонте и
+// линкер. Без посчитанной доходности флаги не нужны.
+func couponTypeFlags(couponType string, settle time.Time, result bondYieldResult, rows []cashflowRow) []string {
+	if result.YTM == nil && result.YTP == nil && result.YTC == nil {
+		return nil
+	}
+	switch couponType {
+	case couponTypeIndexed:
+		return []string{riskIndexedNominal}
+	case couponTypeFloating:
+		horizon := result.YieldDate
+		if horizon.IsZero() {
+			horizon = result.Maturity
+		}
+		known := 0
+		for _, row := range rows {
+			date := dateOnly(row.CashflowDate)
+			if row.Kind == "coupon" && row.Amount != nil && *row.Amount > 0 &&
+				date.After(settle) && (horizon.IsZero() || !date.After(horizon)) {
+				known++
+			}
+		}
+		if known > 1 {
+			return []string{riskFloatingAssumed}
+		}
+	}
+	return nil
+}
+
 func riskLevel(flags []string) string {
 	high := map[string]bool{
 		riskVeryHighYield: true,
@@ -761,6 +801,9 @@ func riskLevel(flags []string) string {
 		riskWideSpread:  true,
 		riskLowTurnover: true,
 		riskNoTrades:    true,
+		// Доходность при плоском купоне/неиндексированном номинале — условная.
+		riskFloatingAssumed: true,
+		riskIndexedNominal:  true,
 	}
 	level := riskLevelLow
 	for _, flag := range flags {

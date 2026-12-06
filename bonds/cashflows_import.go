@@ -29,6 +29,7 @@ const moexBondCashflowsDdl = `CREATE TABLE IF NOT EXISTS %s (
     sec_name String,
     instrument_type LowCardinality(String),
     currency LowCardinality(String),
+    coupon_type LowCardinality(String),
     face_value Float64,
     kind LowCardinality(String),
     cashflow_date Date,
@@ -43,6 +44,12 @@ const moexBondCashflowsDdl = `CREATE TABLE IF NOT EXISTS %s (
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (secid, kind, cashflow_date, offer_type)`
 
+// moexBondCashflowsMigrateCouponType догоняет таблицу, созданную до
+// ofz-market/1.11: ADD COLUMN IF NOT EXISTS идемпотентен, AFTER currency держит
+// порядок колонок как в DDL — от него зависит порядок Append. Старые строки
+// получают ” и перезаписываются при следующем запросе графика (версия парсера 4).
+const moexBondCashflowsMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String) DEFAULT '' AFTER currency`
+
 type moexBondCashflows struct{}
 
 func (s *moexBondCashflows) Name() string { return moexBondCashflowsTable }
@@ -50,6 +57,9 @@ func (s *moexBondCashflows) Name() string { return moexBondCashflowsTable }
 func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
 	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsDdl, moexBondCashflowsTable)); err != nil {
 		return 0, fmt.Errorf("%s: create table: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateCouponType, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add coupon_type: %w", moexBondCashflowsTable, err)
 	}
 	now := time.Now().In(moscowLocation)
 	today := dateOnly(now)
@@ -108,6 +118,7 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 				row.SecName,
 				row.InstrumentType,
 				row.Currency,
+				row.CouponType,
 				row.FaceValue,
 				row.Kind,
 				row.CashflowDate,

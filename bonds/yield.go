@@ -26,6 +26,7 @@ const bondYieldDdl = `CREATE TABLE IF NOT EXISTS %s (
     short_name String,
     instrument_type LowCardinality(String),
     currency LowCardinality(String),
+    coupon_type LowCardinality(String),
     face_value Float64,
     maturity_date Nullable(Date),
     put_date Nullable(Date),
@@ -60,6 +61,11 @@ const bondYieldDdl = `CREATE TABLE IF NOT EXISTS %s (
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (date, secid)`
 
+// bondYieldMigrateCouponType догоняет таблицу, созданную до появления
+// coupon_type; AFTER currency держит порядок колонок как в DDL (от него
+// зависит порядок Append).
+const bondYieldMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String) DEFAULT '' AFTER currency`
+
 const (
 	readCashflowMetaQuery = `SELECT secid,
        any(isin) AS isin,
@@ -67,6 +73,7 @@ const (
        any(short_name) AS short_name,
        any(instrument_type) AS instrument_type,
        any(currency) AS currency,
+       any(coupon_type) AS coupon_type,
        any(face_value) AS face_value
 FROM v_bond_cashflow_calendar
 GROUP BY secid`
@@ -132,6 +139,7 @@ type cashflowMeta struct {
 	ShortName      string
 	InstrumentType string
 	Currency       string
+	CouponType     string
 	FaceValue      float64
 }
 
@@ -169,6 +177,7 @@ type bondYieldRow struct {
 	ShortName            string
 	InstrumentType       string
 	Currency             string
+	CouponType           string
 	FaceValue            float64
 	MaturityDate         time.Time
 	PutDate              time.Time
@@ -205,6 +214,9 @@ type bondYieldRow struct {
 func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
 	if err = conn.Exec(ctx, fmt.Sprintf(bondYieldDdl, bondYieldTable)); err != nil {
 		return 0, fmt.Errorf("%s: create table: %w", bondYieldTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(bondYieldMigrateCouponType, bondYieldTable)); err != nil {
+		return 0, fmt.Errorf("%s: add coupon_type: %w", bondYieldTable, err)
 	}
 	now := time.Now().In(moscowLocation)
 	calcDate := dateOnly(now)
@@ -254,6 +266,7 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 				row.ShortName,
 				row.InstrumentType,
 				row.Currency,
+				row.CouponType,
 				row.FaceValue,
 				nullableTime(row.MaturityDate),
 				nullableTime(row.PutDate),
@@ -333,7 +346,7 @@ func readCashflowUniverse(ctx context.Context, conn driver.Conn) (cashflowUniver
 		var secid string
 		var meta cashflowMeta
 		if err = rows.Scan(&secid, &meta.Isin, &meta.Board, &meta.ShortName, &meta.InstrumentType,
-			&meta.Currency, &meta.FaceValue); err != nil {
+			&meta.Currency, &meta.CouponType, &meta.FaceValue); err != nil {
 			_ = rows.Close()
 			return universe, fmt.Errorf("scan cashflow meta: %w", err)
 		}
@@ -587,6 +600,7 @@ func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflow
 			FaceValue:      meta.FaceValue,
 			Maturity:       maturity,
 			CalcDate:       calcDate,
+			CouponType:     meta.CouponType,
 		}, cashflows, price)
 
 		row := bondYieldRow{
@@ -597,6 +611,7 @@ func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflow
 			ShortName:            meta.ShortName,
 			InstrumentType:       meta.InstrumentType,
 			Currency:             currency,
+			CouponType:           meta.CouponType,
 			FaceValue:            meta.FaceValue,
 			MaturityDate:         maturity,
 			PutDate:              putDate,

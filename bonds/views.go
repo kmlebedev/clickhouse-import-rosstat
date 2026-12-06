@@ -13,7 +13,7 @@ var vBondCashflowCalendar = util.View{
     GROUP BY secid
 )
 SELECT c.secid, c.isin, c.board, c.short_name, c.sec_name, c.instrument_type, c.currency,
-       c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
+       c.coupon_type, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
        c.price, c.offer_type, c.issue_hash, c.source, c.updated_at
 FROM moex_bond_cashflows AS c FINAL
 INNER JOIN latest AS l
@@ -34,6 +34,7 @@ INNER JOIN latest AS l
 		"sec_name":        "Полное наименование выпуска",
 		"instrument_type": "ofz_bond — ОФЗ; corporate_bond — TQCB-выпуск (точная классификация MOEX TYPE — в витрине доходности)",
 		"currency":        "Валюта номинала: RUB, USD, CNY, EUR, CHF",
+		"coupon_type":     "Тип купона по BONDTYPE/COUPON_DETAILS MOEX: fixed — фиксированный; floating — привязан к ставке (ключевая, RUONIA, ИПЦ), будущие суммы — проекция MOEX по текущему значению; indexed — линкер с индексируемым номиналом; пусто — MOEX тип не указал",
 		"face_value":      "Номинал на дату снимка, в валюте выпуска",
 		"kind":            "Тип события: coupon — купон; amortization — амортизация; maturity — погашение; put/call/offer — оферта",
 		"date":            "Дата денежного потока или оферты",
@@ -52,7 +53,7 @@ var vBondYield = util.View{
 	Name:   "v_bond_yield",
 	Tables: []string{bondYieldTable},
 	Select: `SELECT y.date, y.secid, y.isin, y.board, y.short_name, y.instrument_type, y.currency,
-       y.face_value, y.maturity_date, y.put_date, y.call_date, y.yield_date, y.yield_date_type,
+       y.coupon_type, y.face_value, y.maturity_date, y.put_date, y.call_date, y.yield_date, y.yield_date_type,
        y.clean_price, y.price_source, y.price_time, y.accrued_interest, y.dirty_price,
        y.coupon_rate, y.current_yield, y.ytm, y.ytp, y.ytc, y.ytw,
        y.yield_to_put_or_maturity, y.duration, y.modified_duration, y.cashflow_count,
@@ -81,7 +82,7 @@ var vCorporateFxBondYield = util.View{
 	Name:   "v_corporate_fx_bond_yield",
 	Tables: []string{vBondYield.Name},
 	Select: `SELECT date, secid, isin, board, short_name, instrument_type, currency,
-       face_value, maturity_date, put_date, call_date, yield_date, yield_date_type,
+       coupon_type, face_value, maturity_date, put_date, call_date, yield_date, yield_date_type,
        clean_price, price_source, price_time, accrued_interest, dirty_price,
        coupon_rate, current_yield, ytm, ytp, ytc, ytw,
        yield_to_put_or_maturity, duration, modified_duration, cashflow_count,
@@ -130,6 +131,7 @@ func bondYieldColumnComments() map[string]string {
 		"short_name":               "Короткое имя выпуска",
 		"instrument_type":          "ofz_bond — ОФЗ; corporate_bond — корпоративный выпуск TQCB",
 		"currency":                 "Валюта номинала: приоритет у transaq_securities.currency, иначе MOEX FACEUNIT; currencyid — валюта расчётов и не используется",
+		"coupon_type":              "Тип купона по BONDTYPE/COUPON_DETAILS MOEX: fixed — фиксированный; floating — привязан к ставке (ключевая, RUONIA, ИПЦ), будущие суммы — проекция MOEX по текущему значению; indexed — линкер с индексируемым номиналом; пусто — MOEX тип не указал",
 		"face_value":               "Номинал на дату расчёта, в валюте выпуска",
 		"maturity_date":            "Дата погашения из графика MOEX; NULL — бессрочный выпуск или нет строки maturity",
 		"put_date":                 "Ближайшая будущая put-оферта из графика MOEX; NULL — оферты нет",
@@ -157,7 +159,7 @@ func bondYieldColumnComments() map[string]string {
 		"trade_count":              "Число публичных сделок за дату расчёта (МСК) из transaq_trades",
 		"last_trade_time":          "Время последней сделки в окне 30 дней (Europe/Moscow); NULL — сделок не было",
 		"liquidity_status":         "traded — цена из сделки; quoted — из котировки; stale — только минутный close; none — цены нет",
-		"risk_flags":               "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, no_bid, no_trades, low_turnover, wide_spread, price_stale, put_within_90d, amortizing, yield_outlier, offer_price_assumed. Это не кредитный рейтинг",
+		"risk_flags":               "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, no_bid, no_trades, low_turnover, wide_spread, price_stale, put_within_90d, amortizing, yield_outlier, offer_price_assumed, floating_coupon_assumed, indexed_nominal. Это не кредитный рейтинг",
 		"risk_level":               "high/medium/low по risk_flags; агрегированная эвристика, не оценка кредитоспособности",
 		"calculation_status":       "ok — доходность посчитана; no_price — нет цены; unknown_coupon — будущий купон без суммы; missing_schedule — нет графика; missing_accrued — нет НКД; no_solution — бисекция не нашла корень; unsupported_perpetual — бессрочный выпуск",
 		"updated_at":               "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",

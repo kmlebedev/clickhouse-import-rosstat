@@ -343,3 +343,21 @@ func TestShouldFetchSchedule(t *testing.T) {
 func date(year int, month time.Month, day int) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
+
+func TestClassifyCouponType(t *testing.T) {
+	for _, tc := range []struct{ bondType, details, want string }{
+		{"Облигация с плавающим купоном", "Ставка RUONIA", couponTypeFloating},
+		{"Облигация с плавающим купоном", "", couponTypeFloating},
+		{"Амортизируемая облигация", "Ключевая ставка", couponTypeFloating},
+		{"Амортизируемая облигация", "ИПЦ", couponTypeFloating},
+		{"Линкер/облигация с индексируемым номиналом", "Фиксированный с известными купонами", couponTypeIndexed},
+		{"Облигация с фиксированным (известным) купоном", "Фиксированный с известными купонами", couponTypeFixed},
+		{"Облигация с фиксированным (неизвестным) купоном", "Фиксированный с неизвестными купонами", couponTypeFixed},
+		{"Амортизируемая облигация", "Фиксированный с известными купонами", couponTypeFixed},
+		{"Валютная облигация", "", ""},
+	} {
+		if got := classifyCouponType(tc.bondType, tc.details); got != tc.want {
+			t.Fatalf("classifyCouponType(%q, %q) = %q, want %q", tc.bondType, tc.details, got, tc.want)
+		}
+	}
+}

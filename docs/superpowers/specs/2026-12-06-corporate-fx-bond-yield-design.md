@@ -41,6 +41,7 @@
 - `bondization.json` запрашивается с `limit=unlimited`: без него ISS отдаёт не больше 20 строк на блок, и у длинных выпусков пропадает хвост купонов/амортизаций (именно это давало большую часть заниженных 1–4% и `missing_schedule`; у ОФЗ 26235 терялся последний купон, и проверка разрыва этого не ловила). `cashflowParserVersion = "3"` перезапрашивает графики.
 - Доходность и НКД считаются на дату расчётов T+1 (следующий будний день, как `SETTLEDATE` MOEX); `date` строки — дата расчёта. Сверка с `YIELDATPREVWAPRICE` на 138 бумагах: медиана |Δ| 0,005 п.п. против 0,024 п.п. при T+0.
 - `ytw` — минимум YTM/YTC: put — опцион держателя. `duration` — к горизонту `yield_to_put_or_maturity`.
+- `coupon_type` (`fixed`/`floating`/`indexed`) классифицируется по `BONDTYPE`/`COUPON_DETAILS` снимка доски и пишется в `moex_bond_cashflows` и `bond_yield_daily` (ALTER ADD COLUMN IF NOT EXISTS ... AFTER currency, `cashflowParserVersion = "4"`). Флоатер, у которого в горизонт выбранной доходности попало больше одного известного будущего купона (проекция MOEX, ОФЗ-ПК), получает `floating_coupon_assumed`; линкер — `indexed_nominal`. Оба флага — risk `medium`, статус `ok` не меняется.
 - График считается полным, только если между будущими купонами и от последнего купона до ближайшего погашения/амортизации нет разрыва больше 1.5 купонных периодов; иначе `missing_schedule`, число не считается. MOEX bondization для части флоатеров публикует только известные купоны: без этой проверки YTM молча считался бы по неполному графику (например, 1–4% вместо 9–11%).
 - Неизвестный купон (`amount IS NULL`) блокирует только доходность к горизонту, в который он попадает. Если купоны известны до put, а дальше неизвестны, YTP считается по графику до оферты, YTM остаётся NULL, статус `ok`; обратное — тоже ошибка, а не повод выдумывать сумму.
 - Контрольная сверка 2026-12-06: `RU000A1056U0` с полным графиком — наш YTM 8.049% против MOEX `YIELDATPREVWAPRICE` 7.99% (расхождение 0.06 п.п.); `RU000A10BGH8`, `RU000A10BRM5`, `RU000A10DBZ7`, `RU000A10EAM5` с обрывом купонов — `missing_schedule`, а не выдуманный YTM.
@@ -49,14 +50,14 @@
 - Effective yield — ACT/365, бисекция; `current_yield` — текущий купон, аннуализированный к clean price.
 - Дюрация — Macaulay/modified по тем же потокам.
 - `calculation_status`: `ok`, `no_price`, `missing_schedule`, `unknown_coupon`, `missing_accrued`, `no_solution`, `unsupported_perpetual`.
-- `risk_flags`: `high_yield_gt_40`, `very_high_yield_gt_80`, `no_bid`, `no_trades`, `low_turnover`, `wide_spread`, `list_level_3` (если появится), `price_stale`, `put_within_90d`, `amortizing`, `foreign_sovereign_issuer`, `supranational_issuer`, `rating_missing`, `yield_outlier`, `calc_mismatch`, `offer_price_assumed`.
+- `risk_flags`: `high_yield_gt_40`, `very_high_yield_gt_80`, `no_bid`, `no_trades`, `low_turnover`, `wide_spread`, `list_level_3` (если появится), `price_stale`, `put_within_90d`, `amortizing`, `foreign_sovereign_issuer`, `supranational_issuer`, `rating_missing`, `yield_outlier`, `calc_mismatch`, `offer_price_assumed`, `floating_coupon_assumed`, `indexed_nominal`.
 - `risk_level`: `high` при `very_high_yield`/`no_bid`/`price_stale`/`yield_outlier`; `medium` при `high_yield`/`wide_spread`/`low_turnover`/`no_trades`; иначе `low`.
 - `list_level_3`, `foreign_sovereign_issuer`, `supranational_issuer`, `rating_missing`, `calc_mismatch` в этом пункте не выставляются: нет источника уровня листинга/эмитента/рейтинга и сверки с MOEX effective; поля появятся вместе с таким источником, а не по догадке.
 - Кредитный рейтинг не импортируется; в описании витрины — «аналитическая сортировка, не рекомендация».
 
 ## 5. Схема
 
-`bond_yield_daily` (`ReplacingMergeTree(updated_at)`, ключ `(date, secid)`): `date`, `secid`, `isin`, `board`, `short_name`, `instrument_type`, `currency`, `face_value`, `maturity_date`, `put_date`, `call_date`, `yield_date`, `yield_date_type`, `clean_price`, `price_source`, `price_time`, `accrued_interest`, `dirty_price`, `coupon_rate`, `current_yield`, `ytm`, `ytp`, `ytc`, `ytw`, `yield_to_put_or_maturity`, `duration`, `modified_duration`, `cashflow_count`, `bid`, `ask`, `spread_bp`, `trade_count`, `last_trade_time`, `liquidity_status`, `risk_flags`, `risk_level`, `calculation_status`, `updated_at`.
+`bond_yield_daily` (`ReplacingMergeTree(updated_at)`, ключ `(date, secid)`): `date`, `secid`, `isin`, `board`, `short_name`, `instrument_type`, `currency`, `coupon_type`, `face_value`, `maturity_date`, `put_date`, `call_date`, `yield_date`, `yield_date_type`, `clean_price`, `price_source`, `price_time`, `accrued_interest`, `dirty_price`, `coupon_rate`, `current_yield`, `ytm`, `ytp`, `ytc`, `ytw`, `yield_to_put_or_maturity`, `duration`, `modified_duration`, `cashflow_count`, `bid`, `ask`, `spread_bp`, `trade_count`, `last_trade_time`, `liquidity_status`, `risk_flags`, `risk_level`, `calculation_status`, `updated_at`.
 
 Витрины:
 

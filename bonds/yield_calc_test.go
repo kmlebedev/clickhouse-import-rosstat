@@ -346,3 +346,63 @@ func TestComputeBondYieldStalenessUsesCalcDate(t *testing.T) {
 		}
 	}
 }
+
+func floaterRows(secid string) []cashflowRow {
+	return []cashflowRow{
+		{SecID: secid, Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(80)},
+		{SecID: secid, Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: floatPtr(80)},
+		{SecID: secid, Kind: "coupon", CashflowDate: date(2027, time.July, 1), PeriodStart: date(2027, time.January, 1), Amount: floatPtr(80)},
+		{SecID: secid, Kind: "maturity", CashflowDate: date(2027, time.July, 1), Amount: floatPtr(1000)},
+	}
+}
+
+func hasFlag(flags []string, flag string) bool {
+	for _, f := range flags {
+		if f == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func TestComputeBondYieldFloatingCouponAssumed(t *testing.T) {
+	meta := bondYieldMeta{SecID: "FLT", Board: "TQOB", InstrumentType: "ofz_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.July, 1), CouponType: couponTypeFloating}
+	price := bondPrice{Clean: floatPtr(100), Source: "transaq_trade", TradeCount: 10}
+	got := computeBondYield(date(2026, time.January, 1), meta, floaterRows("FLT"), price)
+	if got.CalculationStatus != "ok" || !hasFlag(got.RiskFlags, riskFloatingAssumed) || got.RiskLevel != riskLevelMedium {
+		t.Fatalf("floater with projected coupons: status=%s flags=%v level=%s", got.CalculationStatus, got.RiskFlags, got.RiskLevel)
+	}
+
+	meta.CouponType = couponTypeFixed
+	got = computeBondYield(date(2026, time.January, 1), meta, floaterRows("FIX"), price)
+	if hasFlag(got.RiskFlags, riskFloatingAssumed) || got.RiskLevel != riskLevelLow {
+		t.Fatalf("fixed bond must not be flagged: flags=%v level=%s", got.RiskFlags, got.RiskLevel)
+	}
+
+	meta.CouponType = couponTypeIndexed
+	got = computeBondYield(date(2026, time.January, 1), meta, floaterRows("IDX"), price)
+	if !hasFlag(got.RiskFlags, riskIndexedNominal) {
+		t.Fatalf("linker must be flagged indexed_nominal: flags=%v", got.RiskFlags)
+	}
+}
+
+func TestComputeBondYieldFloaterKnownToPutIsNotFlagged(t *testing.T) {
+	meta := bondYieldMeta{SecID: "FLP", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2028, time.July, 1), CouponType: couponTypeFloating}
+	rows := []cashflowRow{
+		{SecID: "FLP", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(80)},
+		{SecID: "FLP", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: nil},
+		{SecID: "FLP", Kind: "coupon", CashflowDate: date(2027, time.July, 1), PeriodStart: date(2027, time.January, 1), Amount: nil},
+		{SecID: "FLP", Kind: "maturity", CashflowDate: date(2028, time.July, 1), Amount: floatPtr(1000)},
+		{SecID: "FLP", Kind: "put", CashflowDate: date(2026, time.July, 5), Price: floatPtr(100)},
+	}
+	price := bondPrice{Clean: floatPtr(100), Source: "transaq_trade", TradeCount: 10}
+	got := computeBondYield(date(2026, time.January, 1), meta, rows, price)
+	if got.CalculationStatus != "ok" || got.YTP == nil {
+		t.Fatalf("floater to put: status=%s ytp=%v", got.CalculationStatus, got.YTP)
+	}
+	if hasFlag(got.RiskFlags, riskFloatingAssumed) {
+		t.Fatalf("only the known coupon is inside the put horizon: flags=%v", got.RiskFlags)
+	}
+}
