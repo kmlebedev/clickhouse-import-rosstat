@@ -203,11 +203,15 @@ func hasFutureAmortization(rows []cashflowRow, settle time.Time) bool {
 }
 
 // scheduleFlows converts future cash-flow rows into the flows used for yield.
-// A future coupon with no amount makes the whole calculation unknown_coupon:
-// substituting zero or the previous coupon would invent a number.
-func scheduleFlows(settle time.Time, rows []cashflowRow) ([]bondScheduleFlow, string) {
+// A future coupon with no amount is not substituted: its date is returned in
+// unknownCoupons, and the caller decides whether that date falls inside the
+// horizon of the yield being computed. A putable bond may have known coupons
+// up to the put and unknown ones after it.
+func scheduleFlows(settle time.Time, rows []cashflowRow) ([]bondScheduleFlow, []time.Time, int, string) {
 	settle = dateOnly(settle)
 	flows := make([]bondScheduleFlow, 0, len(rows))
+	var unknownCoupons []time.Time
+	count := 0
 	for _, row := range rows {
 		date := dateOnly(row.CashflowDate)
 		if !date.After(settle) {
@@ -215,21 +219,52 @@ func scheduleFlows(settle time.Time, rows []cashflowRow) ([]bondScheduleFlow, st
 		}
 		switch row.Kind {
 		case "coupon":
+			count++
 			if row.Amount == nil || *row.Amount <= 0 {
-				return nil, calcStatusUnknownCoupon
+				unknownCoupons = append(unknownCoupons, date)
+				continue
 			}
 			flows = append(flows, bondScheduleFlow{bondCashflow{Date: date, Amount: *row.Amount}, row.Kind})
 		case "amortization", "maturity":
 			if row.Amount == nil {
-				return nil, calcStatusMissingSchedule
+				return nil, nil, 0, calcStatusMissingSchedule
 			}
 			if *row.Amount <= 0 {
 				continue
 			}
+			count++
 			flows = append(flows, bondScheduleFlow{bondCashflow{Date: date, Amount: *row.Amount}, row.Kind})
 		}
 	}
-	return flows, ""
+	return flows, unknownCoupons, count, ""
+}
+
+func unknownCouponBefore(unknown []time.Time, horizon time.Time) bool {
+	horizon = dateOnly(horizon)
+	if horizon.IsZero() {
+		return false
+	}
+	for _, date := range unknown {
+		if !date.After(horizon) {
+			return true
+		}
+	}
+	return false
+}
+
+func nextCouponUnknown(rows []cashflowRow, settle time.Time) bool {
+	settle = dateOnly(settle)
+	var next *cashflowRow
+	for i := range rows {
+		if rows[i].Kind != "coupon" {
+			continue
+		}
+		date := dateOnly(rows[i].CashflowDate)
+		if date.After(settle) && (next == nil || date.Before(dateOnly(next.CashflowDate))) {
+			next = &rows[i]
+		}
+	}
+	return next != nil && (next.Amount == nil || *next.Amount <= 0)
 }
 
 // accruedInterest returns the accrued coupon in the issue currency from the
@@ -241,7 +276,7 @@ func accruedInterest(settle time.Time, rows []cashflowRow) (float64, bool) {
 	var previous time.Time
 	for i := range rows {
 		row := &rows[i]
-		if row.Kind != "coupon" || row.Amount == nil || *row.Amount <= 0 {
+		if row.Kind != "coupon" {
 			continue
 		}
 		date := dateOnly(row.CashflowDate)
@@ -255,6 +290,9 @@ func accruedInterest(settle time.Time, rows []cashflowRow) (float64, bool) {
 	}
 	if next == nil {
 		return 0, true
+	}
+	if next.Amount == nil || *next.Amount <= 0 {
+		return 0, false
 	}
 	start := dateOnly(next.PeriodStart)
 	if start.IsZero() {
@@ -328,7 +366,7 @@ func couponRate(settle time.Time, meta bondYieldMeta, rows []cashflowRow) *float
 	var previous time.Time
 	for i := range rows {
 		row := &rows[i]
-		if row.Kind != "coupon" || row.Amount == nil || *row.Amount <= 0 {
+		if row.Kind != "coupon" {
 			continue
 		}
 		date := dateOnly(row.CashflowDate)
@@ -340,7 +378,7 @@ func couponRate(settle time.Time, meta bondYieldMeta, rows []cashflowRow) *float
 			previous = date
 		}
 	}
-	if next == nil || meta.FaceValue <= 0 {
+	if next == nil || next.Amount == nil || *next.Amount <= 0 || meta.FaceValue <= 0 {
 		return nil
 	}
 	start := dateOnly(next.PeriodStart)
@@ -486,13 +524,17 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	amortizing := hasFutureAmortization(rows, settle)
 
-	flows, status := scheduleFlows(settle, rows)
+	flows, unknownCoupons, cashflowCount, status := scheduleFlows(settle, rows)
 	if status != "" {
 		result.CalculationStatus = status
 		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	if len(flows) == 0 {
-		result.CalculationStatus = calcStatusMissingSchedule
+		if len(unknownCoupons) > 0 {
+			result.CalculationStatus = calcStatusUnknownCoupon
+		} else {
+			result.CalculationStatus = calcStatusMissingSchedule
+		}
 		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	redemption := false
@@ -505,12 +547,17 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		result.CalculationStatus = calcStatusUnsupportedPerpetual
 		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
-	result.CashflowCount = len(flows)
+	result.CashflowCount = cashflowCount
 	maturityGap := scheduleGapStatus(rows, settle, meta.Maturity)
+	maturityUnknown := unknownCouponBefore(unknownCoupons, meta.Maturity)
 
 	accrued, ok := accruedInterest(settle, rows)
 	if !ok {
-		result.CalculationStatus = calcStatusMissingAccrued
+		if nextCouponUnknown(rows, settle) {
+			result.CalculationStatus = calcStatusUnknownCoupon
+		} else {
+			result.CalculationStatus = calcStatusMissingAccrued
+		}
 		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	result.AccruedInterest = &accrued
@@ -529,7 +576,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		full = append(full, flow.bondCashflow)
 	}
 
-	if maturityGap == "" {
+	if maturityGap == "" && !maturityUnknown {
 		if ytm, err := effectiveYield(settle, dirtyPercent, full, meta.FaceValue); err == nil {
 			result.YTM = &ytm
 			if duration, durationErr := macaulayDuration(settle, ytm, full); durationErr == nil {
@@ -549,7 +596,8 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	assumedOffer := false
 	putDate, putPrice, hasPut := firstFutureOffer(rows, settle, "put")
 	if hasPut && (meta.Maturity.IsZero() || putDate.Before(dateOnly(meta.Maturity))) &&
-		scheduleGapStatus(rows, settle, putDate) == "" {
+		scheduleGapStatus(rows, settle, putDate) == "" &&
+		!unknownCouponBefore(unknownCoupons, putDate) {
 		putFlows, assumed := offerFlows(flows, meta.FaceValue, putDate, putPrice)
 		assumedOffer = assumedOffer || assumed
 		if ytp, err := effectiveYield(settle, dirtyPercent, putFlows, meta.FaceValue); err == nil {
@@ -560,7 +608,8 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if callDate, callPrice, found := firstFutureOffer(rows, settle, "call"); found &&
 		(meta.Maturity.IsZero() || callDate.Before(dateOnly(meta.Maturity))) &&
-		scheduleGapStatus(rows, settle, callDate) == "" {
+		scheduleGapStatus(rows, settle, callDate) == "" &&
+		!unknownCouponBefore(unknownCoupons, callDate) {
 		callFlows, assumed := offerFlows(flows, meta.FaceValue, callDate, callPrice)
 		assumedOffer = assumedOffer || assumed
 		if ytc, err := effectiveYield(settle, dirtyPercent, callFlows, meta.FaceValue); err == nil {
@@ -578,9 +627,12 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	if result.YieldToPutOrMaturity == nil {
 		result.YieldDate = time.Time{}
 		result.YieldDateType = ""
-		if maturityGap != "" {
+		switch {
+		case maturityUnknown:
+			result.CalculationStatus = calcStatusUnknownCoupon
+		case maturityGap != "":
 			result.CalculationStatus = maturityGap
-		} else {
+		default:
 			result.CalculationStatus = calcStatusNoSolution
 		}
 	} else {

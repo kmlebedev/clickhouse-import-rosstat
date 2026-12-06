@@ -260,3 +260,26 @@ func TestComputeBondYieldMissingCouponAfterSettle(t *testing.T) {
 		t.Fatalf("status = %q, ytm = %v; want missing_schedule with nil YTM", got.CalculationStatus, got.YTM)
 	}
 }
+
+func TestComputeBondYieldPutWithUnknownCouponsAfterPut(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "PUTUNK", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.June, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "PUTUNK", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "PUTUNK", Kind: "put", CashflowDate: date(2026, time.July, 1), Price: floatPtr(100)},
+		{SecID: "PUTUNK", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1)},
+		{SecID: "PUTUNK", Kind: "maturity", CashflowDate: date(2027, time.June, 1), Amount: floatPtr(1000)},
+	}
+	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.CalculationStatus != calcStatusOK {
+		t.Fatalf("status = %q, want ok: %+v", got.CalculationStatus, got)
+	}
+	if got.YTP == nil || got.YieldDateType != "put" {
+		t.Fatalf("ytp = %v, date type = %q, want put", got.YTP, got.YieldDateType)
+	}
+	if got.YTM != nil {
+		t.Fatalf("ytm = %v, want nil: coupon after put is unknown", *got.YTM)
+	}
+}
