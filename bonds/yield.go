@@ -89,12 +89,29 @@ FROM transaq_trades FINAL
 WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
 GROUP BY sec_code, board`
 
+	// transaq_quotes — поток обновлений уровней стакана: buy/Sell — объём на
+	// уровне после обновления, <= 0 — уровень снят. Лучшие bid/ask берутся из
+	// последнего состояния каждого уровня и только за последний день обновлений
+	// бумаги: max/min по всей истории дали бы давно снятые уровни и
+	// пересечённый стакан.
 	readTransaqQuotesQuery = `SELECT sec_code, board,
-       toFloat64(maxIf(price, buy > 0 AND price > 0)) AS bid,
-       toFloat64(minIf(price, Sell > 0 AND price > 0)) AS ask,
-       max(time) AS quote_time
-FROM transaq_quotes FINAL
-WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY
+       toFloat64(maxIf(price, level_buy > 0)) AS bid,
+       toFloat64(minIf(price, level_sell > 0)) AS ask,
+       max(level_time) AS quote_time
+FROM (
+    SELECT sec_code, board, price, level_buy, level_sell, level_time,
+           max(level_time) OVER (PARTITION BY sec_code, board) AS last_time
+    FROM (
+        SELECT sec_code, board, price,
+               argMax(buy, time) AS level_buy,
+               argMax(Sell, time) AS level_sell,
+               max(time) AS level_time
+        FROM transaq_quotes FINAL
+        WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
+        GROUP BY sec_code, board, price
+    )
+)
+WHERE toDate(level_time, 'Europe/Moscow') = toDate(last_time, 'Europe/Moscow')
 GROUP BY sec_code, board`
 
 	readTransaqCandlesQuery = `SELECT sec_code,
@@ -190,7 +207,8 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 		return 0, fmt.Errorf("%s: create table: %w", bondYieldTable, err)
 	}
 	now := time.Now().In(moscowLocation)
-	settle := dateOnly(now)
+	calcDate := dateOnly(now)
+	settle := settlementDate(calcDate)
 
 	universe, err := readCashflowUniverse(ctx, conn)
 	if err != nil {
@@ -221,7 +239,7 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	log.Infof("%s: выпусков=%d, transaq securities=%d, trades=%d, quotes=%d, candles=%d",
 		bondYieldTable, len(universe.Meta), len(securities), len(trades), len(quotes), len(candles))
 
-	rows := buildBondYieldRows(settle, now, universe, securities, trades, quotes, candles)
+	rows := buildBondYieldRows(calcDate, settle, now, universe, securities, trades, quotes, candles)
 	if len(rows) > 0 {
 		batch, batchErr := conn.PrepareBatch(ctx, bondYieldInsert)
 		if batchErr != nil {
@@ -522,7 +540,9 @@ func readTransaqCandles(ctx context.Context, conn driver.Conn) (map[string]trans
 	return result, nil
 }
 
-func buildBondYieldRows(settle, updatedAt time.Time, universe cashflowUniverse,
+// buildBondYieldRows считает доходность на дату расчётов settle (T+1), а
+// строку пишет датой расчёта calcDate.
+func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflowUniverse,
 	securities map[string]transaqSecurityMeta, trades map[string]transaqTradePrice,
 	quotes map[string]transaqQuotePrice, candles map[string]transaqCandlePrice) []bondYieldRow {
 	secids := make([]string, 0, len(universe.Meta))
@@ -566,10 +586,11 @@ func buildBondYieldRows(settle, updatedAt time.Time, universe cashflowUniverse,
 			Currency:       currency,
 			FaceValue:      meta.FaceValue,
 			Maturity:       maturity,
+			CalcDate:       calcDate,
 		}, cashflows, price)
 
 		row := bondYieldRow{
-			Date:                 settle,
+			Date:                 calcDate,
 			SecID:                secid,
 			Isin:                 meta.Isin,
 			Board:                meta.Board,
@@ -627,7 +648,9 @@ func selectBondPrice(secid, board string, trades map[string]transaqTradePrice,
 			Time:       trade.Time,
 		}, trade
 	}
-	if quote, ok := quotes[key]; ok {
+	// Пересечённый стакан (bid >= ask) — артефакт потерянных обновлений
+	// уровней, а не цена: такая котировка пропускается.
+	if quote, ok := quotes[key]; ok && !(quote.Bid != nil && quote.Ask != nil && *quote.Bid >= *quote.Ask) {
 		var price float64
 		switch {
 		case quote.Bid != nil && quote.Ask != nil:

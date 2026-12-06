@@ -283,3 +283,66 @@ func TestComputeBondYieldPutWithUnknownCouponsAfterPut(t *testing.T) {
 		t.Fatalf("ytm = %v, want nil: coupon after put is unknown", *got.YTM)
 	}
 }
+
+func TestSettlementDateIsNextWeekday(t *testing.T) {
+	for _, tc := range []struct{ calc, want time.Time }{
+		{date(2026, time.December, 7), date(2026, time.December, 8)}, // Mon -> Tue
+		{date(2026, time.December, 4), date(2026, time.December, 7)}, // Fri -> Mon
+		{date(2026, time.December, 5), date(2026, time.December, 7)}, // Sat -> Mon
+		{date(2026, time.December, 6), date(2026, time.December, 7)}, // Sun -> Mon
+	} {
+		if got := settlementDate(tc.calc); !got.Equal(tc.want) {
+			t.Fatalf("settlementDate(%s) = %s, want %s", tc.calc.Format(dateLayout), got.Format(dateLayout), tc.want.Format(dateLayout))
+		}
+	}
+}
+
+func TestComputeBondYieldPutHorizonDurationAndWorst(t *testing.T) {
+	meta := bondYieldMeta{SecID: "PUT", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2029, time.January, 1)}
+	rows := []cashflowRow{
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2027, time.July, 1), PeriodStart: date(2027, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2028, time.January, 1), PeriodStart: date(2027, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2028, time.July, 1), PeriodStart: date(2028, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "coupon", CashflowDate: date(2029, time.January, 1), PeriodStart: date(2028, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "PUT", Kind: "maturity", CashflowDate: date(2029, time.January, 1), Amount: floatPtr(1000)},
+		{SecID: "PUT", Kind: "put", CashflowDate: date(2027, time.January, 1), Price: floatPtr(100)},
+	}
+	// Цена выше номинала: к оферте доходность ниже, чем к погашению.
+	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{Clean: floatPtr(103), Source: "transaq_trade"})
+	if got.CalculationStatus != "ok" || got.YTP == nil || got.YTM == nil || got.Duration == nil {
+		t.Fatalf("result = %+v", got)
+	}
+	if !(*got.YTP < *got.YTM) {
+		t.Fatalf("ytp %.4f must be below ytm %.4f for a premium bond", *got.YTP, *got.YTM)
+	}
+	if got.YTW == nil || !almostEqual(*got.YTW, *got.YTM, 1e-9) {
+		t.Fatalf("ytw = %v, want ytm %.4f: put is the holder's option", got.YTW, *got.YTM)
+	}
+	if *got.Duration >= 1 {
+		t.Fatalf("duration = %.4f, want < 1 year (to the put)", *got.Duration)
+	}
+	wantModified := *got.Duration / (1 + *got.YTP/100)
+	if got.ModifiedDuration == nil || !almostEqual(*got.ModifiedDuration, wantModified, 1e-9) {
+		t.Fatalf("modified duration = %v, want %.6f", got.ModifiedDuration, wantModified)
+	}
+}
+
+func TestComputeBondYieldStalenessUsesCalcDate(t *testing.T) {
+	meta := bondYieldMeta{SecID: "ST", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1), CalcDate: date(2026, time.December, 4)}
+	rows := []cashflowRow{
+		{SecID: "ST", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "ST", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+	}
+	price := bondPrice{Clean: floatPtr(100), Source: "transaq_trade", TradeCount: 5, Time: date(2026, time.December, 1)}
+	// Пятница: расчёты в понедельник 7.12, но цене три дня от даты расчёта.
+	got := computeBondYield(settlementDate(meta.CalcDate), meta, rows, price)
+	for _, flag := range got.RiskFlags {
+		if flag == riskPriceStale {
+			t.Fatalf("price_stale must be measured from calc date, flags = %v", got.RiskFlags)
+		}
+	}
+}

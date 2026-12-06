@@ -125,6 +125,11 @@ func TestFetchBoardAndBondizationOverHTTP(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if strings.Contains(r.URL.Path, "bondization") {
+			// ISS по умолчанию отдаёт не больше 20 строк на блок.
+			if r.URL.Query().Get("limit") != "unlimited" {
+				http.Error(w, "bondization without limit=unlimited", http.StatusBadRequest)
+				return
+			}
 			_, _ = w.Write(bondizationBody)
 			return
 		}
@@ -264,12 +269,12 @@ func TestBondYieldSeriesCatalog(t *testing.T) {
 }
 
 func TestSelectBondPricePriority(t *testing.T) {
-	price := float64(101)
+	bid, ask := 100.8, 101.2
 	trade := map[string]transaqTradePrice{
 		"BOND|TQCB": {Price: 99.5, Time: date(2026, time.December, 5), TradeCount: 4},
 	}
 	quotes := map[string]transaqQuotePrice{
-		"BOND|TQCB": {Bid: &price, Ask: &price, Time: date(2026, time.December, 5)},
+		"BOND|TQCB": {Bid: &bid, Ask: &ask, Time: date(2026, time.December, 5)},
 	}
 	candles := map[string]transaqCandlePrice{
 		"BOND": {Close: 100.5, Time: date(2026, time.December, 5)},
@@ -282,6 +287,14 @@ func TestSelectBondPricePriority(t *testing.T) {
 	got, _ = selectBondPrice("BOND", boardTQCB, nil, quotes, candles)
 	if got.Source != priceSourceQuote || got.Clean == nil || *got.Clean != 101 || got.Bid == nil || got.Ask == nil {
 		t.Fatalf("quote priority = %+v", got)
+	}
+	crossedBid, crossedAsk := 101.5, 101.0
+	crossed := map[string]transaqQuotePrice{
+		"BOND|TQCB": {Bid: &crossedBid, Ask: &crossedAsk, Time: date(2026, time.December, 5)},
+	}
+	got, _ = selectBondPrice("BOND", boardTQCB, nil, crossed, candles)
+	if got.Source != priceSourceCandle {
+		t.Fatalf("crossed book must fall back to candle, got %+v", got)
 	}
 	got, _ = selectBondPrice("BOND", boardTQCB, nil, nil, candles)
 	if got.Source != priceSourceCandle || got.Clean == nil || *got.Clean != 100.5 {
@@ -333,7 +346,7 @@ func TestBuildBondYieldRowsUsesTransaqCurrencyAndPrice(t *testing.T) {
 	trades := map[string]transaqTradePrice{
 		"BOND|TQCB": {Price: 99, Time: settle, TradeCount: 5},
 	}
-	rows := buildBondYieldRows(settle, settle, universe, securities, trades, nil, nil)
+	rows := buildBondYieldRows(settle, settle, settle, universe, securities, trades, nil, nil)
 	if len(rows) != 1 {
 		t.Fatalf("rows = %d, want 1", len(rows))
 	}

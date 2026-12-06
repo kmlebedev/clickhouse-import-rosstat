@@ -58,6 +58,9 @@ type bondYieldMeta struct {
 	Currency       string
 	FaceValue      float64
 	Maturity       time.Time
+	// CalcDate — дата расчёта (МСК); settle — дата расчётов T+1. Устаревание
+	// цены меряется от CalcDate, чтобы выходные между ними не давали price_stale.
+	CalcDate time.Time
 }
 
 type bondPrice struct {
@@ -186,6 +189,18 @@ func macaulayDuration(settle time.Time, yieldPercent float64, flows []bondCashfl
 		return 0, errBondYieldNoSolution
 	}
 	return weighted / present, nil
+}
+
+// settlementDate returns the T+1 settlement date MOEX uses for TQCB/TQOB
+// trades and for its YIELD/ACCRUEDINT: the next weekday after calcDate.
+// Exchange holidays are not modelled; they shift settlement by a day, which
+// changes the yield by basis points, not percent.
+func settlementDate(calcDate time.Time) time.Time {
+	settle := dateOnly(calcDate).AddDate(0, 0, 1)
+	for settle.Weekday() == time.Saturday || settle.Weekday() == time.Sunday {
+		settle = settle.AddDate(0, 0, 1)
+	}
+	return settle
 }
 
 func daysBetween(from, to time.Time) int {
@@ -419,12 +434,12 @@ func spreadBasisPoints(bid, ask *float64) *float64 {
 	return &spread
 }
 
-func finalizeBondYield(result bondYieldResult, settle time.Time, price bondPrice,
+func finalizeBondYield(result bondYieldResult, settle, calcDate time.Time, price bondPrice,
 	rows []cashflowRow, amortizing, assumedOffer bool) bondYieldResult {
 	result.SpreadBP = spreadBasisPoints(price.Bid, price.Ask)
 	result.LiquidityStatus = liquidityStatus(price)
 	putDate, _, hasPut := firstFutureOffer(rows, settle, "put")
-	result.RiskFlags = riskFlags(settle, price, result, putDate, amortizing, hasPut, assumedOffer)
+	result.RiskFlags = riskFlags(settle, calcDate, price, result, putDate, amortizing, hasPut, assumedOffer)
 	result.RiskLevel = riskLevel(result.RiskFlags)
 	return result
 }
@@ -506,6 +521,10 @@ func scheduleGapStatus(rows []cashflowRow, settle, horizon time.Time) string {
 
 func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, price bondPrice) bondYieldResult {
 	settle = dateOnly(settle)
+	calcDate := dateOnly(meta.CalcDate)
+	if meta.CalcDate.IsZero() {
+		calcDate = settle
+	}
 	result := bondYieldResult{
 		SecID:          meta.SecID,
 		Isin:           meta.Isin,
@@ -520,14 +539,14 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if meta.FaceValue <= 0 {
 		result.CalculationStatus = calcStatusMissingSchedule
-		return finalizeBondYield(result, settle, price, rows, false, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, false, false)
 	}
 	amortizing := hasFutureAmortization(rows, settle)
 
 	flows, unknownCoupons, cashflowCount, status := scheduleFlows(settle, rows)
 	if status != "" {
 		result.CalculationStatus = status
-		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
 	}
 	if len(flows) == 0 {
 		if len(unknownCoupons) > 0 {
@@ -535,7 +554,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		} else {
 			result.CalculationStatus = calcStatusMissingSchedule
 		}
-		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
 	}
 	redemption := false
 	for _, flow := range flows {
@@ -545,7 +564,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if !redemption {
 		result.CalculationStatus = calcStatusUnsupportedPerpetual
-		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
 	}
 	result.CashflowCount = cashflowCount
 	maturityGap := scheduleGapStatus(rows, settle, meta.Maturity)
@@ -558,13 +577,13 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		} else {
 			result.CalculationStatus = calcStatusMissingAccrued
 		}
-		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
 	}
 	result.AccruedInterest = &accrued
 
 	if price.Clean == nil || *price.Clean <= 0 {
 		result.CalculationStatus = calcStatusNoPrice
-		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+		return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, false)
 	}
 
 	dirty := *price.Clean*meta.FaceValue/100 + accrued
@@ -579,11 +598,6 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	if maturityGap == "" && !maturityUnknown {
 		if ytm, err := effectiveYield(settle, dirtyPercent, full, meta.FaceValue); err == nil {
 			result.YTM = &ytm
-			if duration, durationErr := macaulayDuration(settle, ytm, full); durationErr == nil {
-				result.Duration = &duration
-				modified := duration / (1 + ytm/100)
-				result.ModifiedDuration = &modified
-			}
 		}
 	}
 
@@ -594,11 +608,13 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 
 	assumedOffer := false
+	var putFlows []bondCashflow
 	putDate, putPrice, hasPut := firstFutureOffer(rows, settle, "put")
 	if hasPut && (meta.Maturity.IsZero() || putDate.Before(dateOnly(meta.Maturity))) &&
 		scheduleGapStatus(rows, settle, putDate) == "" &&
 		!unknownCouponBefore(unknownCoupons, putDate) {
-		putFlows, assumed := offerFlows(flows, meta.FaceValue, putDate, putPrice)
+		var assumed bool
+		putFlows, assumed = offerFlows(flows, meta.FaceValue, putDate, putPrice)
 		assumedOffer = assumedOffer || assumed
 		if ytp, err := effectiveYield(settle, dirtyPercent, putFlows, meta.FaceValue); err == nil {
 			result.YTP = &ytp
@@ -617,12 +633,26 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		}
 	}
 
-	result.YTW = minYield(result.YTM, result.YTP, result.YTC)
+	// Put — опцион держателя: он не ухудшает доходность для инвестора, поэтому
+	// yield-to-worst берётся только по датам, которые выбирает эмитент (call) и
+	// погашению.
+	result.YTW = minYield(result.YTM, result.YTC)
 	result.YieldToPutOrMaturity = result.YTP
+	durationFlows := putFlows
 	if result.YieldToPutOrMaturity == nil {
 		result.YieldToPutOrMaturity = result.YTM
 		result.YieldDate = meta.Maturity
 		result.YieldDateType = "maturity"
+		durationFlows = full
+	}
+	// Дюрация считается к тому же горизонту, что и выбранная доходность:
+	// у putable-бумаги — к оферте, как в котировках MOEX.
+	if chosen := result.YieldToPutOrMaturity; chosen != nil {
+		if duration, err := macaulayDuration(settle, *chosen, durationFlows); err == nil {
+			result.Duration = &duration
+			modified := duration / (1 + *chosen/100)
+			result.ModifiedDuration = &modified
+		}
 	}
 	if result.YieldToPutOrMaturity == nil {
 		result.YieldDate = time.Time{}
@@ -647,7 +677,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 			result.CurrentYield = &current
 		}
 	}
-	return finalizeBondYield(result, settle, price, rows, amortizing, assumedOffer)
+	return finalizeBondYield(result, settle, calcDate, price, rows, amortizing, assumedOffer)
 }
 
 func lastFlowDate(flows []bondScheduleFlow) time.Time {
@@ -676,7 +706,7 @@ func liquidityStatus(price bondPrice) string {
 	}
 }
 
-func riskFlags(settle time.Time, price bondPrice, result bondYieldResult,
+func riskFlags(settle, calcDate time.Time, price bondPrice, result bondYieldResult,
 	putDate time.Time, amortizing, hasPut, assumedOffer bool) []string {
 	flags := make([]string, 0, 8)
 	chosen := result.YieldToPutOrMaturity
@@ -713,7 +743,7 @@ func riskFlags(settle time.Time, price bondPrice, result bondYieldResult,
 	if spread != nil && *spread > 200 {
 		flags = append(flags, riskWideSpread)
 	}
-	if !price.Time.IsZero() && daysBetween(price.Time, settle) > 3 {
+	if !price.Time.IsZero() && daysBetween(price.Time, calcDate) > 3 {
 		flags = append(flags, riskPriceStale)
 	}
 	return flags

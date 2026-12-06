@@ -21,7 +21,9 @@ const (
 	cashflowSource  = "moex_iss_bondization"
 	// cashflowParserVersion входит в issueHash: изменение классификации
 	// купонов/оферт должно перезапросить график, а не ждать scheduleMaxAge.
-	cashflowParserVersion = "2"
+	// "3": bondization запрашивается с limit=unlimited — без него ISS отдаёт
+	// не больше 20 строк на блок и обрезает хвост купонов/амортизаций.
+	cashflowParserVersion = "3"
 	dateLayout            = "2006-01-02"
 )
 
@@ -311,7 +313,9 @@ func fetchBoard(ctx context.Context, board string, today time.Time) ([]boardSecu
 }
 
 func fetchBondization(ctx context.Context, secid string) (map[string]issBlock, error) {
-	path := fmt.Sprintf("/iss/securities/%s/bondization.json?iss.meta=off", secid)
+	// Без limit ISS отдаёт не больше 20 строк на блок: у длинных выпусков
+	// пропадают последние купоны и амортизации, и доходность занижается.
+	path := fmt.Sprintf("/iss/securities/%s/bondization.json?iss.meta=off&limit=unlimited", secid)
 	var response map[string]issBlock
 	if err := ctx.Err(); err != nil {
 		return nil, err

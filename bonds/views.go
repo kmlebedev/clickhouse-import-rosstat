@@ -123,7 +123,7 @@ ORDER BY rank`,
 
 func bondYieldColumnComments() map[string]string {
 	return map[string]string{
-		"date":                     "Дата расчёта (МСК)",
+		"date":                     "Дата расчёта (МСК); доходность и НКД — на дату расчётов T+1 (следующий будний день), как у MOEX",
 		"secid":                    "Код выпуска MOEX (SECID)",
 		"isin":                     "ISIN выпуска",
 		"board":                    "Режим торгов MOEX: TQCB — корпоративные, TQOB — ОФЗ",
@@ -146,10 +146,10 @@ func bondYieldColumnComments() map[string]string {
 		"ytm":                      "Доходность к погашению, эффективная годовая ACT/365, % годовых; NULL — не посчитана",
 		"ytp":                      "Доходность к ближайшей put-оферте, % годовых; NULL — оферты нет или нет решения",
 		"ytc":                      "Доходность к ближайшей call-оферте, % годовых; NULL — оферты нет или нет решения",
-		"ytw":                      "Худшая из YTM/YTP/YTC, % годовых; NULL — ни одна не посчитана",
+		"ytw":                      "Худшая из YTM/YTC (даты выбора эмитента; put — опцион держателя и не входит), % годовых; NULL — ни одна не посчитана",
 		"yield_to_put_or_maturity": "Выбранная доходность: YTP при наличии put, иначе YTM, % годовых",
-		"duration":                 "Дюрация Маколея по потокам к погашению, лет; NULL — YTM не посчитана",
-		"modified_duration":        "Модифицированная дюрация = duration / (1 + ytm/100), лет",
+		"duration":                 "Дюрация Маколея к горизонту yield_to_put_or_maturity (к put-оферте, иначе к погашению), лет; NULL — выбранная доходность не посчитана",
+		"modified_duration":        "Модифицированная дюрация = duration / (1 + yield_to_put_or_maturity/100), лет",
 		"cashflow_count":           "Число будущих денежных потоков (купоны, амортизация, погашение) от даты расчёта",
 		"bid":                      "Лучший bid из transaq_quotes по уровням с buy > 0, % номинала; NULL — нет",
 		"ask":                      "Лучший ask из transaq_quotes по уровням с Sell > 0, % номинала; NULL — нет",
