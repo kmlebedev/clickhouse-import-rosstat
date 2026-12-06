@@ -319,7 +319,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P0 |
 | Зависит от | `ofz-market/1.4` (PR #634, merged), `transaq-clickhouse-exporter` PR #20 (currency + sec_info history, merged) |
 | Issue | [#635](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/635) |
-| Статус | 🔶 In Progress |
+| Статус | 🔶 In Review — PR [#636](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/636); локальная приёмка 2026-12-06: 3000 выпусков, top ждёт Transaq-подписку |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-06-corporate-fx-bond-yield-design.md), [plan](superpowers/plans/2026-12-06-corporate-fx-bond-yield.md) |
 
