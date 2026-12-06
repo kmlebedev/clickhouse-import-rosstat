@@ -74,6 +74,7 @@ SELECT venue, count(), max(date) FROM gold_prices FINAL GROUP BY venue;
 | [`wgc`](docs/IMPORTERS.md), [`bold`](docs/IMPORTERS.md) | золотые ETF и резервы ЦБ, цена дня | `macro_series`, `bold_fund_snapshot`, `gold_prices` | ежедневно |
 | [`news`](docs/IMPORTERS.md) | 16 лент RSS/Telegram | `news_events`, `news_message_version`, `news_annotation` | каждые 30 мин |
 | [`gold`](docs/IMPORTERS.md), [`moex`](docs/IMPORTERS.md) | цена золота, PLZL, ОФЗ, KEYRATE, Brent-фронт-месяц | `gold_prices`, `stock_prices`, `ofz_curve`, `keyrate_*`, `moex_market` | ежедневно 18:47/19:13 |
+| [`bonds`](docs/IMPORTERS.md) | официальный календарь MOEX bondization: купоны, амортизация, погашение и оферты по TQCB/TQOB | `moex_bond_cashflows`; витрина `v_bond_cashflow_calendar` | ежедневно 20:17 |
 | [`transaq`](docs/IMPORTERS.md) | нетто-объёмы покупок и продаж по публичным сделкам MOEX из ленты внешнего `transaq-clickhouse-exporter` (вселенная — акции IMOEX, фонды денежного рынка AKMM/LQDT/SBMM, ОФЗ TQOB и индексные фьючерсы MIX/RTS/MXI/IMOEXF; тип — `instrument_kind`); минута и день | `transaq_net_flows`; витрины `v_transaq_net_flows`, `v_transaq_net_flows_daily` | каждые 15 мин 09:00–23:45 и 23:55 ежедневно |
 | [`calendar`](docs/IMPORTERS.md), [`forecast`](docs/IMPORTERS.md) | календарь событий, резолвер прогнозов | `events_calendar`, `forecast_log` | ежедневно |
 | [`views`](docs/IMPORTERS.md) | витрины контура, метрик компаний, сводный дашборд ключевой ставки и live-точность (`key_rate_views`) | `v_*`, `v_key_rate_dashboard`, `v_ml_live_accuracy`, `company_financials` | понедельник / вручную |
@@ -90,7 +91,7 @@ SELECT venue, count(), max(date) FROM gold_prices FINAL GROUP BY venue;
 main.go              точка входа и фильтр импортёров
 chimport/            интерфейс ImportStat и реестр Stats
 util/                HTTP, шаблон импортёра, батч-вставка
-cbr/ rosstat/ ppi/ weeklysa/ ofz/ ... доменные импортёры
+cbr/ rosstat/ ppi/ weeklysa/ ofz/ bonds/ ... доменные импортёры
 views/ dcf/          витрины, DCF/NAV
 ingest/ cmd/ingest/  ingest-endpoint контура прогноза
 dagu/                расписания DAG

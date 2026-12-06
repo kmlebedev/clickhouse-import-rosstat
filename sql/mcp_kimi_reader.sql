@@ -117,6 +117,9 @@ GRANT SELECT ON default.v_ofz_curve_compare TO kimi_reader;
 GRANT SELECT ON default.v_ofz_signal TO kimi_reader;
 GRANT SELECT ON default.v_ofz_stress TO kimi_reader;
 GRANT SELECT ON default.v_ofz_issue_analytics TO kimi_reader;
+-- Календарь купонов, амортизации и оферт MOEX (пункт ofz-market/1.4, issue #379):
+-- официальный bondization; сырая moex_bond_cashflows агенту не выдана.
+GRANT SELECT ON default.v_bond_cashflow_calendar TO kimi_reader;
 -- Макропруденциальные требования (пункт key-rate/phase-2-ccyb, #115): АЦН-индикаторы,
 -- матрицы надбавок и МПЛ. Сырые cbr_ccyb_indicators/cbr_risk_weight_addons/cbr_mpl
 -- агенту не выданы — только витрины.

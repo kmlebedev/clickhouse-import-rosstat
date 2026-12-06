@@ -1,0 +1,12 @@
+type: chain
+schedule: "17 20 * * *"
+overlap_policy: skip
+
+steps:
+  - id: moex_bond_cashflows
+    run: "$ROSSTAT_IMPORT_BIN"
+    env:
+      - CLICKHOUSE_IMPORT_STAT=moex_bond_cashflows
+    retry_policy:
+      limit: 3
+      interval_sec: 300
