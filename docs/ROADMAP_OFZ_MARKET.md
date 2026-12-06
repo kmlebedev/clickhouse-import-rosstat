@@ -148,7 +148,7 @@
 | Issue | [#379](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/379) |
 | Статус | 🔶 In Review — PR1: `moex_bond_cashflows` и `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 |
 | Спека / план | [spec](superpowers/specs/2026-12-06-moex-bond-cashflows-design.md), [plan](superpowers/plans/2026-12-06-moex-bond-cashflows.md) |
-| Реализация | `bonds/`; `Imported 52609 rows`, 2 999 выпусков, 41 629 купонов, 9 307 погашений/амортизации, 1 673 оферты; повтор — `fetch=0`, `Imported 0 rows`; `make mcp-check` — блок bond OK, общий итог 3 чужих провала (EIA, fedstat) |
+| Реализация | PR [#634](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/634); `bonds/`; `Imported 52609 rows`, 2 999 выпусков, 41 629 купонов, 9 307 погашений/амортизации, 1 673 оферты; повтор — `fetch=0`, `Imported 0 rows`; `make mcp-check` — блок bond OK, общий итог 3 чужих провала (EIA, fedstat) |
 
 **Цель.** Витрина `v_bond_cashflow_calendar` для прогноза денежного потока и ГО.
 
