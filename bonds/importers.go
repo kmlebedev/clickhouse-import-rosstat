@@ -6,6 +6,7 @@ import "github.com/kmlebedev/clickhouse-import-rosstat/chimport"
 var bondImporters = []chimport.ImportStat{
 	&moexBondCashflows{},
 	&bondYield{},
+	&bondLiquidity{},
 }
 
 func init() {

@@ -2165,6 +2165,56 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_yield_denied
                                  else raw_bond_yield[:200])
 
+            # Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue
+            # #378): витрина читается, содержит ОФЗ и корпоративный срез, каталог
+            # описывает 11 метрик, сырая bond_liquidity_daily закрыта. traded/quoted
+            # локально равны нулю без Transaq-подписки — это ожидаемо, не ошибка.
+            bond_liquidity = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(sec_code) AS secids, "
+                "countIf(board = 'TQOB') AS ofz, countIf(board = 'TQCB') AS corp, "
+                "countIf(trade_count > 0) AS traded, "
+                "countIf(bid IS NOT NULL OR ask IS NOT NULL) AS quoted, "
+                "max(date) AS last FROM v_bond_liquidity"}))
+            bond_liquidity_rows = result_rows(bond_liquidity)
+            bond_liquidity_n = bond_liquidity_rows[0].get("n") if bond_liquidity_rows else None
+            bond_liquidity_secids = bond_liquidity_rows[0].get("secids") if bond_liquidity_rows else None
+            bond_liquidity_ofz = bond_liquidity_rows[0].get("ofz") if bond_liquidity_rows else None
+            bond_liquidity_corp = bond_liquidity_rows[0].get("corp") if bond_liquidity_rows else None
+            bond_liquidity_traded = bond_liquidity_rows[0].get("traded") if bond_liquidity_rows else None
+            bond_liquidity_quoted = bond_liquidity_rows[0].get("quoted") if bond_liquidity_rows else None
+            bond_liquidity_last = bond_liquidity_rows[0].get("last") if bond_liquidity_rows else None
+            if bond_liquidity_rows is None:
+                bond_liquidity_detail = (f"витрина не читается: {bond_liquidity[:200]} — прогнать "
+                                         "make import STAT=bond_liquidity")
+            else:
+                bond_liquidity_detail = (f"строк: {bond_liquidity_n}, бумаг: {bond_liquidity_secids}, "
+                                         f"ОФЗ: {bond_liquidity_ofz}, корпоративных: {bond_liquidity_corp}, "
+                                         f"со сделками: {bond_liquidity_traded}, с котировкой: "
+                                         f"{bond_liquidity_quoted}, дата: {bond_liquidity_last}")
+                if (bond_liquidity_n or 0) == 0 or (bond_liquidity_ofz or 0) == 0 \
+                        or (bond_liquidity_corp or 0) == 0:
+                    bond_liquidity_detail += " — прогнать make import STAT=bond_liquidity"
+            failed += not expect("витрина v_bond_liquidity: ОФЗ и корпоративный срез",
+                                 bool(bond_liquidity_rows) and (bond_liquidity_n or 0) > 0
+                                 and (bond_liquidity_ofz or 0) > 0 and (bond_liquidity_corp or 0) > 0,
+                                 bond_liquidity_detail)
+            bond_liquidity_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_liquidity_daily'"}))
+            bond_liquidity_catalog_rows = result_rows(bond_liquidity_catalog)
+            bond_liquidity_catalog_n = (bond_liquidity_catalog_rows[0].get("n")
+                                        if bond_liquidity_catalog_rows else None)
+            failed += not expect("каталог bond_liquidity_daily: 11 метрик",
+                                 bond_liquidity_catalog_n == 11,
+                                 f"рядов: {bond_liquidity_catalog_n}, want 11 — прогнать "
+                                 "make import STAT=bond_liquidity")
+            raw_bond_liquidity = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM bond_liquidity_daily"}))
+            raw_bond_liquidity_denied = ("ACCESS_DENIED" in raw_bond_liquidity
+                                         or "Not enough privileges" in raw_bond_liquidity)
+            failed += not expect("сырая bond_liquidity_daily закрыта", raw_bond_liquidity_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_bond_liquidity_denied
+                                 else raw_bond_liquidity[:200])
+
             for table, label in (("minfin_ofz_auction", "аукционы ОФЗ"),
                                  ("minfin_debt_stock", "запас внутреннего/внешнего долга и ОФЗ"),
                                  ("minfin_debt_service", "обслуживание и факт заимствований")):

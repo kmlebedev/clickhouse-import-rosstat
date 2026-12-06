@@ -171,3 +171,47 @@ func bondYieldTopColumnComments() map[string]string {
 	comments["rank"] = "Место по убыванию yield_to_put_or_maturity, при равенстве — по trade_count; аналитическая сортировка, не рекомендация"
 	return comments
 }
+
+var vBondLiquidity = util.View{
+	Name:   "v_bond_liquidity",
+	Tables: []string{bondLiquidityTable},
+	Select: `SELECT l.date, l.sec_code, l.board, l.instrument_type, l.currency,
+       l.bid, l.ask, l.mid, l.spread_bp, l.turnover, l.trade_count,
+       l.avg_trade_size, l.max_trade_size, l.last_price, l.last_trade_time,
+       l.days_since_last_trade, l.quote_time, l.quote_age_sec, l.updated_at
+FROM bond_liquidity_daily AS l FINAL
+INNER JOIN (
+    SELECT sec_code, board, max(date) AS date
+    FROM bond_liquidity_daily FINAL
+    GROUP BY sec_code, board
+) AS latest ON l.sec_code = latest.sec_code AND l.board = latest.board AND l.date = latest.date
+WHERE l.board IN ('TQCB', 'TQOB')`,
+	Comment: "Дневная ликвидность и исполнение облигаций MOEX: bid/ask и спред из стакана Transaq, " +
+		"оборот, число и размер сделок из ленты. Цены — % номинала; turnover/avg_trade_size/" +
+		"max_trade_size — в валюте выпуска, для FX-бумаг не в рублях. TQCB — корпоративный " +
+		"срез, но не точная вселенная ВДО: рейтинг, эмитент и дефолты появятся в пункте 1.2; " +
+		"фильтр по ВДО здесь не выдумывается. Пустая лента/стакан вне сессии даёт trade_count=0 " +
+		"и NULL в bid/ask, а не ошибку. Это аналитика исполнения, а не торговый сигнал и не " +
+		"инвестиционная рекомендация.",
+	Columns: map[string]string{
+		"date":                  "Дата расчёта (МСК)",
+		"sec_code":              "Код бумаги Transaq (например, SU26238RMFS9 или RU000A10BGH8)",
+		"board":                 "Режим торгов MOEX: TQCB — корпоративные, TQOB — ОФЗ",
+		"instrument_type":       "ofz_bond — ОФЗ TQOB; corporate_bond — TQCB; это не точная классификация ВДО (нужен пункт 1.2)",
+		"currency":              "Валюта номинала из transaq_securities.currency; currencyid — валюта расчётов и не используется; пусто — источник не заполнил",
+		"bid":                   "Лучший bid из последнего состояния уровней стакана за сутки, % номинала; NULL — котировки нет",
+		"ask":                   "Лучший ask из последнего состояния уровней стакана за сутки, % номинала; NULL — котировки нет",
+		"mid":                   "(bid+ask)/2, % номинала; NULL — нет двусторонней котировки",
+		"spread_bp":             "(ask−bid)/mid×10000, б.п.; NULL — нет двусторонней котировки",
+		"turnover":              "Σ price×quantity×facevalue/100×lotsize за дату, в валюте выпуска; 0 — сделок не было; NULL — сделки есть, но номинал неизвестен",
+		"trade_count":           "Число сделок за дату (после дедупликации ключа сделки Transaq)",
+		"avg_trade_size":        "turnover / trade_count, валюта выпуска; NULL — нет сделок или номинала",
+		"max_trade_size":        "Максимальная сделка дня в валюте выпуска; NULL — нет сделок или номинала",
+		"last_price":            "Последняя сделка в окне 90 дней, % номинала; NULL — сделок в окне нет",
+		"last_trade_time":       "Время последней сделки в окне 90 дней (Europe/Moscow); NULL — сделок нет",
+		"days_since_last_trade": "Дней от последней сделки в окне 90 дней до даты расчёта; NULL — сделок в окне нет",
+		"quote_time":            "Время последней котировки (окно 1 день, Europe/Moscow); NULL — котировки нет",
+		"quote_age_sec":         "Возраст последней котировки на момент импорта, секунд; NULL — котировки нет",
+		"updated_at":            "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",
+	},
+}

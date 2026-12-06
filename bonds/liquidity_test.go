@@ -1,0 +1,183 @@
+package bonds
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kmlebedev/clickhouse-import-rosstat/chimport"
+)
+
+func TestBondLiquidityDDL(t *testing.T) {
+	for _, want := range []string{
+		"CREATE TABLE IF NOT EXISTS %s",
+		"date Date",
+		"sec_code LowCardinality(String)",
+		"board LowCardinality(String)",
+		"instrument_type LowCardinality(String)",
+		"currency LowCardinality(String)",
+		"bid Nullable(Float64)",
+		"ask Nullable(Float64)",
+		"mid Nullable(Float64)",
+		"spread_bp Nullable(Float64)",
+		"turnover Nullable(Float64)",
+		"trade_count UInt32",
+		"avg_trade_size Nullable(Float64)",
+		"max_trade_size Nullable(Float64)",
+		"last_price Nullable(Float64)",
+		"days_since_last_trade Nullable(UInt32)",
+		"quote_age_sec Nullable(UInt64)",
+		"ReplacingMergeTree(updated_at)",
+		"ORDER BY (date, sec_code, board)",
+	} {
+		if !strings.Contains(bondLiquidityDdl, want) {
+			t.Fatalf("DDL does not contain %q:\n%s", want, bondLiquidityDdl)
+		}
+	}
+}
+
+func TestBondLiquidityNameAndRegistration(t *testing.T) {
+	if got := (&bondLiquidity{}).Name(); got != bondLiquidityImporter {
+		t.Fatalf("Name() = %q, want %q", got, bondLiquidityImporter)
+	}
+	var found int
+	for _, stat := range chimport.Stats {
+		if stat.Name() == bondLiquidityImporter {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("%s registered %d times, want 1", bondLiquidityImporter, found)
+	}
+}
+
+func TestBondLiquidityView(t *testing.T) {
+	if vBondLiquidity.Name != "v_bond_liquidity" {
+		t.Fatalf("view name = %q", vBondLiquidity.Name)
+	}
+	if len(vBondLiquidity.Tables) != 1 || vBondLiquidity.Tables[0] != bondLiquidityTable {
+		t.Fatalf("view tables = %v", vBondLiquidity.Tables)
+	}
+	for _, want := range []string{
+		"FROM bond_liquidity_daily AS l FINAL",
+		"max(date) AS date",
+		"GROUP BY sec_code, board",
+		"l.board IN ('TQCB', 'TQOB')",
+	} {
+		if !strings.Contains(vBondLiquidity.Select, want) {
+			t.Fatalf("view does not contain %q:\n%s", want, vBondLiquidity.Select)
+		}
+	}
+	if strings.Contains(vBondLiquidity.Select, "FROM transaq_") {
+		t.Fatalf("view reads raw transaq instead of the derived table:\n%s", vBondLiquidity.Select)
+	}
+	if len(vBondLiquidity.Columns) == 0 {
+		t.Fatal("view has no column comments")
+	}
+}
+
+func TestBondLiquiditySeriesCatalog(t *testing.T) {
+	meta := bondLiquiditySeriesMeta()
+	if len(meta) != 11 {
+		t.Fatalf("series = %d, want 11", len(meta))
+	}
+	seen := make(map[string]bool, len(meta))
+	for _, row := range meta {
+		if row.Source != bondLiquidityTable || row.Frequency != "D" || row.Origin == "" || row.Description == "" {
+			t.Fatalf("incomplete series meta: %+v", row)
+		}
+		if seen[row.Series] {
+			t.Fatalf("duplicate series %q", row.Series)
+		}
+		seen[row.Series] = true
+	}
+	for _, series := range []string{"bid", "ask", "spread_bp", "turnover", "trade_count", "quote_age_sec"} {
+		if !seen[series] {
+			t.Fatalf("series %q missing", series)
+		}
+	}
+}
+
+func TestBuildLiquidityRows(t *testing.T) {
+	settle := date(2026, time.December, 6)
+	updatedAt := time.Date(2026, time.December, 6, 20, 17, 0, 0, moscowLocation)
+	bid, ask := 99.0, 101.0
+	universe := map[string]liquidityMeta{
+		"CORP|TQCB": {Currency: "USD", LotSize: 10},
+		"OFZ|TQOB":  {Currency: "RUB", LotSize: 1},
+	}
+	faces := map[string]float64{"CORP": 1000, "OFZ": 1000}
+	trades := map[string]liquidityTrade{
+		"CORP|TQCB": {
+			DayPriceQty: 50, DayMaxPriceQty: 30, LastPrice: 99,
+			LastTime: date(2026, time.December, 5), TradeCount: 2,
+		},
+	}
+	quotes := map[string]liquidityQuote{
+		"CORP|TQCB": {Bid: &bid, Ask: &ask, Time: updatedAt.Add(-30 * time.Second)},
+	}
+
+	rows := buildLiquidityRows(settle, updatedAt, universe, faces, trades, quotes)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2", len(rows))
+	}
+	byCode := make(map[string]bondLiquidityRow, len(rows))
+	for _, row := range rows {
+		byCode[row.SecCode] = row
+	}
+	corp := byCode["CORP"]
+	if corp.InstrumentType != "corporate_bond" || corp.Currency != "USD" {
+		t.Fatalf("corp meta = %+v", corp)
+	}
+	if corp.Turnover == nil || !almostEqual(*corp.Turnover, 5000, 1e-9) {
+		t.Fatalf("turnover = %v, want 5000", corp.Turnover)
+	}
+	if corp.AvgTradeSize == nil || !almostEqual(*corp.AvgTradeSize, 2500, 1e-9) {
+		t.Fatalf("avg = %v, want 2500", corp.AvgTradeSize)
+	}
+	if corp.MaxTradeSize == nil || !almostEqual(*corp.MaxTradeSize, 3000, 1e-9) {
+		t.Fatalf("max = %v, want 3000", corp.MaxTradeSize)
+	}
+	if corp.TradeCount != 2 || corp.DaysSinceLastTrade == nil || *corp.DaysSinceLastTrade != 1 {
+		t.Fatalf("trades = %+v", corp)
+	}
+	if corp.Mid == nil || !almostEqual(*corp.Mid, 100, 1e-9) ||
+		corp.SpreadBP == nil || !almostEqual(*corp.SpreadBP, 200, 1e-9) {
+		t.Fatalf("quote = %+v", corp)
+	}
+	if corp.QuoteAgeSec == nil || *corp.QuoteAgeSec != 30 {
+		t.Fatalf("quote age = %v, want 30", corp.QuoteAgeSec)
+	}
+
+	ofz := byCode["OFZ"]
+	if ofz.InstrumentType != "ofz_bond" || ofz.Bid != nil || ofz.Ask != nil || ofz.Mid != nil {
+		t.Fatalf("ofz quote = %+v", ofz)
+	}
+	if ofz.Turnover == nil || *ofz.Turnover != 0 || ofz.TradeCount != 0 {
+		t.Fatalf("ofz trades = %+v", ofz)
+	}
+	if ofz.AvgTradeSize != nil || ofz.MaxTradeSize != nil || ofz.DaysSinceLastTrade != nil || ofz.QuoteAgeSec != nil {
+		t.Fatalf("ofz nullable metrics = %+v", ofz)
+	}
+}
+
+func TestBondLiquidityRegisteredInPackage(t *testing.T) {
+	var found int
+	for _, stat := range bondImporters {
+		if stat.Name() == bondLiquidityImporter {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("%s in package registry = %d, want 1", bondLiquidityImporter, found)
+	}
+}
+
+func TestBondLiquidityViewColumnsDocumented(t *testing.T) {
+	for _, col := range []string{"bid", "ask", "mid", "spread_bp", "turnover", "trade_count",
+		"avg_trade_size", "max_trade_size", "last_price", "days_since_last_trade", "quote_age_sec"} {
+		if vBondLiquidity.Columns[col] == "" {
+			t.Fatalf("column %q has no comment", col)
+		}
+	}
+}

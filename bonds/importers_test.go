@@ -51,8 +51,8 @@ func TestMoexBondCashflowsRegisteredOnce(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("moex_bond_cashflows registered %d times, want 1", found)
 	}
-	if len(bondImporters) != 2 {
-		t.Fatalf("package registry = %d importers, want 2", len(bondImporters))
+	if len(bondImporters) != 3 {
+		t.Fatalf("package registry = %d importers, want 3", len(bondImporters))
 	}
 }
 
@@ -97,6 +97,12 @@ func TestDaguStepMatchesImporterName(t *testing.T) {
 	}
 	if !strings.Contains(text, "CLICKHOUSE_IMPORT_STAT="+bondYieldImporter) {
 		t.Fatalf("dagu env missing importer name %s:\n%s", bondYieldImporter, text)
+	}
+	if !strings.Contains(text, "id: "+bondLiquidityImporter) {
+		t.Fatalf("dagu step id missing for %s:\n%s", bondLiquidityImporter, text)
+	}
+	if !strings.Contains(text, "CLICKHOUSE_IMPORT_STAT="+bondLiquidityImporter) {
+		t.Fatalf("dagu env missing importer name %s:\n%s", bondLiquidityImporter, text)
 	}
 }
 

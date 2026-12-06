@@ -94,3 +94,50 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 				"котировки; wide_spread в risk_flags ставится при spread > 200 б.п."),
 	}
 }
+
+const bondLiquidityOrigin = "bonds/bond_liquidity: transaq_securities (вселенная, lotsize, currency) + " +
+	"transaq_securities_info (facevalue) + transaq_trades (сделки 90 дней) + transaq_quotes (стакан 1 день)"
+
+func bondLiquiditySeriesEntry(series, title, unit, description string) util.SeriesMeta {
+	return util.SeriesMeta{
+		Source:      bondLiquidityTable,
+		Series:      series,
+		Title:       title,
+		Unit:        unit,
+		Frequency:   "D",
+		Origin:      bondLiquidityOrigin,
+		Description: description,
+	}
+}
+
+func bondLiquiditySeriesMeta() []util.SeriesMeta {
+	return []util.SeriesMeta{
+		bondLiquiditySeriesEntry("bid", "Лучший bid облигации", "% номинала",
+			"Лучший bid из последнего состояния уровней стакана Transaq за сутки. NULL — "+
+				"котировки нет; 0 не подставляется."),
+		bondLiquiditySeriesEntry("ask", "Лучший ask облигации", "% номинала",
+			"Лучший ask из последнего состояния уровней стакана Transaq за сутки. NULL — "+
+				"котировки нет."),
+		bondLiquiditySeriesEntry("mid", "Середина bid/ask облигации", "% номинала",
+			"(bid+ask)/2; NULL — нет двусторонней котировки."),
+		bondLiquiditySeriesEntry("spread_bp", "Спред bid/ask облигации", "б.п.",
+			"(ask−bid)/mid×10000; NULL — нет двусторонней котировки. Широкий спред — "+
+				"эвристика исполнения, не торговый сигнал."),
+		bondLiquiditySeriesEntry("turnover", "Оборот сделок облигации за день", "валюта выпуска",
+			"Σ price×quantity×facevalue/100×lotsize за дату. Для FX-бумаг — в валюте выпуска, "+
+				"не в рублях. 0 — сделок не было; NULL — сделки есть, но номинал неизвестен."),
+		bondLiquiditySeriesEntry("trade_count", "Число сделок облигации за день", "сделок",
+			"Число публичных сделок за дату после дедупликации ключа сделки Transaq."),
+		bondLiquiditySeriesEntry("avg_trade_size", "Средний размер сделки облигации", "валюта выпуска",
+			"turnover / trade_count; NULL — нет сделок или неизвестен номинал."),
+		bondLiquiditySeriesEntry("max_trade_size", "Максимальная сделка облигации", "валюта выпуска",
+			"Максимальная сделка дня в валюте выпуска; NULL — нет сделок или неизвестен номинал."),
+		bondLiquiditySeriesEntry("last_price", "Последняя цена сделки облигации", "% номинала",
+			"Последняя сделка в окне 90 дней; NULL — сделок в окне нет."),
+		bondLiquiditySeriesEntry("days_since_last_trade", "Давность последней сделки облигации", "дней",
+			"Дней от последней сделки в окне 90 дней до даты расчёта; NULL — сделок в окне нет. "+
+				"Для бумаг без сделок это не ноль."),
+		bondLiquiditySeriesEntry("quote_age_sec", "Возраст котировки облигации", "секунд",
+			"Возраст последней котировки (окно 1 день) на момент импорта; NULL — котировки нет."),
+	}
+}
