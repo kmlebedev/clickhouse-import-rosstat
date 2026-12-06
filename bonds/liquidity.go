@@ -64,8 +64,9 @@ GROUP BY sec_code, board`
 
 	// transaq_quotes — поток обновлений уровней стакана: buy/Sell — объём на
 	// уровне после обновления, <= 0 — уровень снят. Берём последнее состояние
-	// каждого уровня за последние сутки: max/min по всей истории дали бы снятые
-	// уровни и пересечённый стакан.
+	// каждого уровня за последние 7 дней: max/min по всей истории дали бы снятые
+	// уровни и пересечённый стакан, а окно 1 день теряло бы котировки после
+	// выходных и праздников.
 	readLiquidityQuotesQuery = `SELECT sec_code, board,
        toFloat64(maxIf(price, level_buy > 0)) AS bid,
        toFloat64(minIf(price, level_sell > 0)) AS ask,
@@ -79,7 +80,7 @@ FROM (
                argMax(Sell, time) AS level_sell,
                max(time) AS level_time
         FROM transaq_quotes FINAL
-        WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 1 DAY AND price > 0
+        WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 7 DAY AND price > 0
         GROUP BY sec_code, board, price
     )
 )
@@ -439,7 +440,9 @@ func buildLiquidityRows(settle, updatedAt time.Time, universe map[string]liquidi
 
 		row.Bid = quote.Bid
 		row.Ask = quote.Ask
-		if quote.Bid != nil && quote.Ask != nil {
+		// Пересечённый стакан (ask < bid) — артефакт потерянных обновлений
+		// уровней: bid/ask сохраняем для диагностики, но mid/spread не считаем.
+		if quote.Bid != nil && quote.Ask != nil && *quote.Ask >= *quote.Bid {
 			mid := (*quote.Bid + *quote.Ask) / 2
 			row.Mid = &mid
 			if mid > 0 {

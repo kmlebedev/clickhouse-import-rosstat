@@ -15,7 +15,7 @@
 - `transaq_securities` — вселенная: `seccode`, `board`, `sectype='BOND'`, `lotsize`, `currency` (валюта номинала). `currencyid` не используется: это валюта расчётов, у FX-бумаг RUB.
 - `transaq_securities_info` — `facevalue` на текущую дату; нужен для перевода `price × quantity` в валютный оборот.
 - `transaq_trades` — сделки за дату расчёта (МСК) и последняя сделка в окне 90 дней: число, `sum(price × quantity)`, `max(price × quantity)`, `argMax(price, time)`, `max(time)`.
-- `transaq_quotes` — лучший bid (`maxIf(price, buy > 0)`) и ask (`minIf(price, Sell > 0)`) за последние сутки, `max(time)`.
+- `transaq_quotes` — лучший bid (`maxIf(price, buy > 0)`) и ask (`minIf(price, Sell > 0)`) из последнего состояния уровней за последние 7 дней, `max(time)`. Окно 7 дней, а не 1: иначе после выходных/праздников котировки пропадали бы, а `quote_age_sec` не показывал бы возраст.
 
 Пустые `transaq_trades`/`transaq_quotes` — штатное состояние вне сессии/без подписки: витрина публикует вселенную с `trade_count=0` и NULL-метриками, а не падает. Отсутствие таблицы — warning и пустой источник; ошибка чтения существующей таблицы — ошибка импорта (правило 6 AGENTS.md).
 
@@ -30,12 +30,12 @@
 
 - `date` — дата расчёта (МСК).
 - `sec_code`, `board`, `instrument_type` (`ofz_bond` для TQOB, `corporate_bond` для TQCB), `currency` — валюта номинала.
-- `bid`, `ask`, `mid`, `spread_bp` — в % номинала; `mid=(bid+ask)/2`, `spread_bp=(ask−bid)/mid×10000`; NULL, если нет двусторонней котировки.
+- `bid`, `ask`, `mid`, `spread_bp` — в % номинала; `mid=(bid+ask)/2`, `spread_bp=(ask−bid)/mid×10000`; NULL, если нет двусторонней котировки или стакан пересечён (`ask < bid`): bid/ask сохраняются для диагностики, mid/spread не считаются.
 - `turnover` — `Σ price × quantity × facevalue / 100 × lotsize` за `date`, в валюте выпуска; NULL, если есть сделки, но неизвестен номинал.
 - `trade_count` — число сделок за `date` (после `FINAL`-дедупликации ключа сделки).
 - `avg_trade_size = turnover / trade_count`; `max_trade_size` — максимальная сделка дня в валюте выпуска; NULL без номинала/сделок.
 - `last_price`, `last_trade_time` — последняя сделка в окне 90 дней; `days_since_last_trade` — дней от неё до `date`; NULL, если сделок в окне нет.
-- `quote_time`, `quote_age_sec` — время последней котировки (окно 1 день) и её возраст на момент расчёта; NULL без котировки.
+- `quote_time`, `quote_age_sec` — время последней котировки (окно 7 дней) и её возраст на момент расчёта; NULL без котировки.
 - `updated_at` — версия строки (МСК).
 
 Цены — в % номинала, как в Transaq. Для FX-бумаг `turnover`/`avg_trade_size`/`max_trade_size` — в валюте выпуска, без пересчёта в рубли и без прогноза курса.

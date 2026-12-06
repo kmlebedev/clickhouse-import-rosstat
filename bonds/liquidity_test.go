@@ -161,6 +161,26 @@ func TestBuildLiquidityRows(t *testing.T) {
 	}
 }
 
+func TestBuildLiquidityRowsCrossedBook(t *testing.T) {
+	settle := date(2026, time.December, 6)
+	updatedAt := time.Date(2026, time.December, 6, 20, 17, 0, 0, moscowLocation)
+	bid, ask := 101.0, 99.0
+	rows := buildLiquidityRows(settle, updatedAt,
+		map[string]liquidityMeta{"CROSS|TQCB": {Currency: "RUB", LotSize: 1}},
+		map[string]float64{"CROSS": 1000}, nil,
+		map[string]liquidityQuote{"CROSS|TQCB": {Bid: &bid, Ask: &ask, Time: updatedAt}})
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	row := rows[0]
+	if row.Bid == nil || row.Ask == nil {
+		t.Fatalf("crossed book must keep bid/ask: %+v", row)
+	}
+	if row.Mid != nil || row.SpreadBP != nil {
+		t.Fatalf("crossed book must not produce mid/spread: %+v", row)
+	}
+}
+
 func TestBondLiquidityRegisteredInPackage(t *testing.T) {
 	var found int
 	for _, stat := range bondImporters {
