@@ -19,7 +19,17 @@ const (
 	boardTQCB       = "TQCB"
 	boardTQOB       = "TQOB"
 	cashflowSource  = "moex_iss_bondization"
-	dateLayout      = "2006-01-02"
+	// cashflowParserVersion входит в issueHash: изменение классификации
+	// купонов/оферт должно перезапросить график, а не ждать scheduleMaxAge.
+	// "3": bondization запрашивается с limit=unlimited — без него ISS отдаёт
+	// не больше 20 строк на блок и обрезает хвост купонов/амортизаций.
+	// "4": в строки пишется coupon_type.
+	cashflowParserVersion = "4"
+
+	couponTypeFixed    = "fixed"
+	couponTypeFloating = "floating"
+	couponTypeIndexed  = "indexed"
+	dateLayout         = "2006-01-02"
 )
 
 var moexBondBaseURLVar = moexBondBaseURL
@@ -43,6 +53,7 @@ type boardSecurity struct {
 	Maturity       time.Time
 	CouponDetails  string
 	BondType       string
+	CouponType     string
 	BondSubtype    string
 	OfferDate      time.Time
 	PutOptionDate  time.Time
@@ -64,6 +75,7 @@ type cashflowRow struct {
 	SecName        string
 	InstrumentType string
 	Currency       string
+	CouponType     string
 	FaceValue      float64
 	Kind           string
 	CashflowDate   time.Time
@@ -83,6 +95,31 @@ func normalizeCurrency(faceUnit string) string {
 		return "RUB"
 	}
 	return unit
+}
+
+// classifyCouponType сводит BONDTYPE и COUPON_DETAILS снимка MOEX к типу
+// купона: floating — купон привязан к ставке (ключевая, RUONIA, ИПЦ),
+// indexed — линкер с индексируемым номиналом, fixed — фиксированный купон
+// (в том числе с ещё не объявленными суммами), "" — MOEX тип не указал.
+// Для floating и indexed будущие суммы в bondization — проекция MOEX по
+// текущему значению, а не известный поток.
+func classifyCouponType(bondType, couponDetails string) string {
+	bt := strings.ToLower(bondType)
+	cd := strings.ToLower(couponDetails)
+	switch {
+	case strings.Contains(bt, "линкер") || strings.Contains(bt, "индексируемым номиналом"):
+		return couponTypeIndexed
+	case strings.Contains(bt, "плавающ"):
+		return couponTypeFloating
+	case strings.HasPrefix(cd, "фиксированн"):
+		return couponTypeFixed
+	case strings.Contains(cd, "ставк") || strings.Contains(cd, "ruonia") ||
+		strings.Contains(cd, "ипц") || strings.Contains(cd, "индекс"):
+		return couponTypeFloating
+	case strings.Contains(bt, "фиксированн"):
+		return couponTypeFixed
+	}
+	return ""
 }
 
 func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boardSecurity, error) {
@@ -147,6 +184,8 @@ func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boar
 			Maturity:       maturity,
 			CouponDetails:  strings.TrimSpace(cellString(row, idxOf(idx, "COUPON_DETAILS"))),
 			BondType:       strings.TrimSpace(cellString(row, idxOf(idx, "BONDTYPE"))),
+			CouponType: classifyCouponType(cellString(row, idxOf(idx, "BONDTYPE")),
+				cellString(row, idxOf(idx, "COUPON_DETAILS"))),
 			BondSubtype:    subtype,
 			OfferDate:      cellDateOrZero(row, idxOf(idx, "OFFERDATE")),
 			PutOptionDate:  cellDateOrZero(row, idxOf(idx, "PUTOPTIONDATE")),
@@ -187,7 +226,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 		rows = append(rows, cashflowRow{
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-			FaceValue: sec.FaceValue, Kind: "coupon", CashflowDate: d,
+			CouponType: sec.CouponType,
+			FaceValue:  sec.FaceValue, Kind: "coupon", CashflowDate: d,
 			PeriodStart: cellDateOrZero(row, idxOf(couponIdx, "STARTDATE")),
 			Amount:      cellFloatPtr(row, couponValue), AmountRub: cellFloatPtr(row, couponValueRub),
 			IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
@@ -214,7 +254,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 		rows = append(rows, cashflowRow{
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-			FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
+			CouponType: sec.CouponType,
+			FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
 			Amount: cellFloatPtr(row, amortValue), AmountRub: cellFloatPtr(row, amortValueRub),
 			IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
 		})
@@ -233,15 +274,23 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			typ := strings.TrimSpace(cellString(row, offerType))
 			kind := "offer"
 			lower := strings.ToLower(typ)
-			if strings.Contains(lower, "call") {
+			switch {
+			case strings.Contains(lower, "call"):
 				kind = "call"
-			} else if strings.Contains(lower, "put") {
+			case strings.Contains(lower, "put"):
 				kind = "put"
+			case !sec.PutOptionDate.IsZero() && dateOnly(sec.PutOptionDate).Equal(dateOnly(d)):
+				// Живой MOEX отдаёт OFFERTYPE = "Оферта" без put/call в тексте;
+				// тип восстанавливается по датам опционов из снимка доски.
+				kind = "put"
+			case !sec.CallOptionDate.IsZero() && dateOnly(sec.CallOptionDate).Equal(dateOnly(d)):
+				kind = "call"
 			}
 			rows = append(rows, cashflowRow{
 				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
 				SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-				FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
+				CouponType: sec.CouponType,
+				FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
 				Price: cellFloatPtr(row, offerPrice), OfferType: typ,
 				IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
 			})
@@ -251,7 +300,12 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 }
 
 func issueHash(sec boardSecurity) string {
+	return issueHashWithVersion(cashflowParserVersion, sec)
+}
+
+func issueHashWithVersion(version string, sec boardSecurity) string {
 	parts := []string{
+		version,
 		sec.SecID, sec.Isin, sec.Board, sec.Currency, fmt.Sprintf("%.10f", sec.FaceValue),
 		sec.Maturity.Format(dateLayout), sec.CouponDetails, sec.BondType, sec.BondSubtype, sec.Sectype,
 		sec.OfferDate.Format(dateLayout), sec.PutOptionDate.Format(dateLayout),
@@ -296,7 +350,9 @@ func fetchBoard(ctx context.Context, board string, today time.Time) ([]boardSecu
 }
 
 func fetchBondization(ctx context.Context, secid string) (map[string]issBlock, error) {
-	path := fmt.Sprintf("/iss/securities/%s/bondization.json?iss.meta=off", secid)
+	// Без limit ISS отдаёт не больше 20 строк на блок: у длинных выпусков
+	// пропадают последние купоны и амортизации, и доходность занижается.
+	path := fmt.Sprintf("/iss/securities/%s/bondization.json?iss.meta=off&limit=unlimited", secid)
 	var response map[string]issBlock
 	if err := ctx.Err(); err != nil {
 		return nil, err

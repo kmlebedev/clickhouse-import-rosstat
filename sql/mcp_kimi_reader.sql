@@ -120,6 +120,12 @@ GRANT SELECT ON default.v_ofz_issue_analytics TO kimi_reader;
 -- Календарь купонов, амортизации и оферт MOEX (пункт ofz-market/1.4, issue #379):
 -- официальный bondization; сырая moex_bond_cashflows агенту не выдана.
 GRANT SELECT ON default.v_bond_cashflow_calendar TO kimi_reader;
+-- Фактическая доходность облигаций и топ валютных корпоративных бумаг (пункт
+-- ofz-market/1.11, issue #635): цена/валюта из Transaq, график из MOEX bondization.
+-- Сырые transaq_* и bond_yield_daily агенту не выданы.
+GRANT SELECT ON default.v_bond_yield TO kimi_reader;
+GRANT SELECT ON default.v_corporate_fx_bond_yield TO kimi_reader;
+GRANT SELECT ON default.v_corporate_fx_bond_top TO kimi_reader;
 -- Макропруденциальные требования (пункт key-rate/phase-2-ccyb, #115): АЦН-индикаторы,
 -- матрицы надбавок и МПЛ. Сырые cbr_ccyb_indicators/cbr_risk_weight_addons/cbr_mpl
 -- агенту не выданы — только витрины.

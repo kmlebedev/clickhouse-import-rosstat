@@ -170,6 +170,57 @@ func TestParseBondizationOffersKeepPriceAndNilAmount(t *testing.T) {
 	}
 }
 
+func TestParseBondizationClassifiesPutAndCallByOptionDate(t *testing.T) {
+	sec := boardSecurity{
+		SecID:          "RU000TEST01",
+		Isin:           "RU000TEST01",
+		Board:          boardTQCB,
+		ShortName:      "тест",
+		InstrumentType: "corporate_bond",
+		Currency:       "USD",
+		FaceValue:      1000,
+		Maturity:       date(2027, time.January, 15),
+		PutOptionDate:  date(2026, time.July, 1),
+		CallOptionDate: date(2026, time.October, 1),
+	}
+	rows, err := parseBondization(sec, map[string]issBlock{
+		"coupons":       {Columns: []string{"COUPONDATE", "VALUE"}},
+		"amortizations": {Columns: []string{"AMORTDATE", "VALUE"}},
+		"offers": {
+			Columns: []string{"OFFERDATE", "PRICE", "OFFERTYPE"},
+			Data: [][]any{
+				{"2026-07-01", 100.0, "Оферта"},
+				{"2026-10-01", 101.0, "Оферта"},
+				{"2027-01-15", 100.0, "Оферта"},
+			},
+		},
+	}, "hash", date(2026, time.December, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]string{}
+	for _, row := range rows {
+		kinds[row.CashflowDate.Format(dateLayout)] = row.Kind
+	}
+	want := map[string]string{
+		"2026-07-01": "put",
+		"2026-10-01": "call",
+		"2027-01-15": "offer",
+	}
+	for date, kind := range want {
+		if kinds[date] != kind {
+			t.Fatalf("offer %s kind = %q, want %q (all: %v)", date, kinds[date], kind, kinds)
+		}
+	}
+}
+
+func TestIssueHashIncludesParserVersion(t *testing.T) {
+	sec := boardSecurity{SecID: "RU000TEST01", Board: boardTQCB, Currency: "USD", FaceValue: 1000}
+	if issueHashWithVersion("1", sec) == issueHashWithVersion("2", sec) {
+		t.Fatal("issueHash ignored parser version change; old schedules would not be refetched")
+	}
+}
+
 func TestParseBondizationFinalAmortizationIsMaturity(t *testing.T) {
 	sec := boardSecurity{
 		SecID:          "RU000A10EYN3",
@@ -291,4 +342,22 @@ func TestShouldFetchSchedule(t *testing.T) {
 
 func date(year int, month time.Month, day int) time.Time {
 	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+}
+
+func TestClassifyCouponType(t *testing.T) {
+	for _, tc := range []struct{ bondType, details, want string }{
+		{"Облигация с плавающим купоном", "Ставка RUONIA", couponTypeFloating},
+		{"Облигация с плавающим купоном", "", couponTypeFloating},
+		{"Амортизируемая облигация", "Ключевая ставка", couponTypeFloating},
+		{"Амортизируемая облигация", "ИПЦ", couponTypeFloating},
+		{"Линкер/облигация с индексируемым номиналом", "Фиксированный с известными купонами", couponTypeIndexed},
+		{"Облигация с фиксированным (известным) купоном", "Фиксированный с известными купонами", couponTypeFixed},
+		{"Облигация с фиксированным (неизвестным) купоном", "Фиксированный с неизвестными купонами", couponTypeFixed},
+		{"Амортизируемая облигация", "Фиксированный с известными купонами", couponTypeFixed},
+		{"Валютная облигация", "", ""},
+	} {
+		if got := classifyCouponType(tc.bondType, tc.details); got != tc.want {
+			t.Fatalf("classifyCouponType(%q, %q) = %q, want %q", tc.bondType, tc.details, got, tc.want)
+		}
+	}
 }

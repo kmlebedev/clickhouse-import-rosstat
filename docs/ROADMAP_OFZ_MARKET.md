@@ -312,6 +312,23 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 
 Спека — [2026-11-09-transaq-trades-heatmap-design.md](superpowers/specs/2026-11-09-transaq-trades-heatmap-design.md); план — [2026-11-09-transaq-trades-heatmap.md](superpowers/plans/2026-11-09-transaq-trades-heatmap.md).
 
+### `ofz-market/1.11` — Фактическая доходность валютных корпоративных облигаций MOEX
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P0 |
+| Зависит от | `ofz-market/1.4` (PR #634, merged), `transaq-clickhouse-exporter` PR #20 (currency + sec_info history, merged) |
+| Issue | [#635](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/635) |
+| Статус | 🔶 In Review — PR [#636](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/636); локальная приёмка 2026-12-06: 3000 выпусков, top ждёт Transaq-подписку |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-06-corporate-fx-bond-yield-design.md), [plan](superpowers/plans/2026-12-06-corporate-fx-bond-yield.md) |
+
+**Цель.** Гибрид: Transaq — вселенная, цены, bid/ask, валюта и текущий купон; MOEX `bondization` — полный график. Витрины `v_bond_yield`, `v_corporate_fx_bond_yield`, `v_corporate_fx_bond_top` с effective yield, НКД в валюте, амортизацией и put.
+
+**Критерий приёмки.** Юнит-тесты effective yield/put/амортизации/НКД; `bond_yield` читает Transaq и не выдаёт цену при её отсутствии; top-20 FX с риск-флагами; 5 сверок с MOEX effective; `make all`, `make docs-check`, `dagu validate`, `make mcp-check`; нет рекомендаций.
+
+**Не делать.** Не считать амортизацию/оферты по догадке, не использовать нулевой `transaq_securities_info.accruedint`, не смешивать SORS и облигации.
+
 ---
 
 ## 5. Данные и витрины
@@ -322,6 +339,9 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | `v_vdo_issuer` | view | вселенная ВДО и эмитент |
 | `v_bond_liquidity` | view | ликвидность и микроструктура |
 | `v_bond_cashflow_calendar` | view | купоны, амортизация, оферты |
+| `v_bond_yield` | view | фактическая доходность к погашению/оферте по выпуску |
+| `v_corporate_fx_bond_yield` | view | валютные корпоративные облигации TQCB |
+| `v_corporate_fx_bond_top` | view | топ валютных корпоративных бумаг по доходности |
 | `v_transaq_net_flows` | view | минутные объёмы покупок/продаж и нетто по сделкам |
 | `v_transaq_net_flows_daily` | view | дневные объёмы покупок/продаж и нетто по сделкам |
 

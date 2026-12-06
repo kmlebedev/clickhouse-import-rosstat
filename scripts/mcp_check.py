@@ -2089,6 +2089,82 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_denied
                                  else raw_bond_cashflows[:200])
 
+            # Фактическая доходность облигаций (пункт ofz-market/1.11, issue #635):
+            # витрина v_bond_yield читается, покрывает те же выпуски, что график;
+            # FX-витрина непуста; top читается даже пустым (локально без Transaq-
+            # подписки все бумаги получают no_price — это ожидаемо, не ошибка);
+            # каталог описывает 13 метрик; сырая bond_yield_daily закрыта.
+            bond_yield = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(secid) AS secids, "
+                "countIf(calculation_status = 'ok') AS ok, "
+                "countIf(calculation_status = 'no_price') AS no_price, "
+                "countIf(calculation_status = 'unknown_coupon') AS unknown_coupon, "
+                "max(date) AS last FROM v_bond_yield"}))
+            bond_yield_rows = result_rows(bond_yield)
+            bond_yield_n = bond_yield_rows[0].get("n") if bond_yield_rows else None
+            bond_yield_secids = bond_yield_rows[0].get("secids") if bond_yield_rows else None
+            bond_yield_ok = bond_yield_rows[0].get("ok") if bond_yield_rows else None
+            bond_yield_no_price = bond_yield_rows[0].get("no_price") if bond_yield_rows else None
+            bond_yield_unknown = bond_yield_rows[0].get("unknown_coupon") if bond_yield_rows else None
+            bond_yield_last = bond_yield_rows[0].get("last") if bond_yield_rows else None
+            if bond_yield_rows is None:
+                bond_yield_detail = (f"витрина не читается: {bond_yield[:200]} — прогнать "
+                                     "make import STAT=bond_yield")
+            else:
+                bond_yield_detail = (f"строк: {bond_yield_n}, выпусков: {bond_yield_secids}, "
+                                     f"ok: {bond_yield_ok}, no_price: {bond_yield_no_price}, "
+                                     f"unknown_coupon: {bond_yield_unknown}, дата: {bond_yield_last}")
+                if (bond_yield_n or 0) == 0:
+                    bond_yield_detail += " — прогнать make import STAT=bond_yield"
+                if bond_cashflows_secids is not None and bond_yield_secids != bond_cashflows_secids:
+                    bond_yield_detail += (f" — покрытие не совпало с графиком "
+                                          f"({bond_cashflows_secids}) — прогнать make import STAT=bond_yield")
+            failed += not expect("витрина v_bond_yield: покрытие и статусы расчёта",
+                                 bool(bond_yield_rows) and (bond_yield_n or 0) > 0
+                                 and (bond_cashflows_secids is None
+                                      or bond_yield_secids == bond_cashflows_secids),
+                                 bond_yield_detail)
+            bond_fx = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, countIf(calculation_status = 'ok') AS ok "
+                "FROM v_corporate_fx_bond_yield"}))
+            bond_fx_rows = result_rows(bond_fx)
+            bond_fx_n = bond_fx_rows[0].get("n") if bond_fx_rows else None
+            bond_fx_ok = bond_fx_rows[0].get("ok") if bond_fx_rows else None
+            if bond_fx_rows is None:
+                bond_fx_detail = (f"витрина не читается: {bond_fx[:200]} — прогнать "
+                                  "make import STAT=bond_yield")
+            else:
+                bond_fx_detail = f"строк: {bond_fx_n}, ok: {bond_fx_ok}"
+            failed += not expect("витрина v_corporate_fx_bond_yield: валютные корпоративные бумаги",
+                                 bool(bond_fx_rows) and (bond_fx_n or 0) > 0,
+                                 bond_fx_detail)
+            bond_top = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_corporate_fx_bond_top"}))
+            bond_top_rows = result_rows(bond_top)
+            bond_top_n = bond_top_rows[0].get("n") if bond_top_rows else None
+            if bond_top_rows is None:
+                bond_top_detail = f"витрина не читается: {bond_top[:200]}"
+            else:
+                bond_top_detail = (f"строк: {bond_top_n}; 0 — нет ok/traded (локально без Transaq — "
+                                   "ожидаемо), staging — сверить top-20")
+            failed += not expect("витрина v_corporate_fx_bond_top читается",
+                                 bond_top_rows is not None,
+                                 bond_top_detail)
+            bond_yield_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_yield_daily'"}))
+            bond_yield_catalog_rows = result_rows(bond_yield_catalog)
+            bond_yield_catalog_n = bond_yield_catalog_rows[0].get("n") if bond_yield_catalog_rows else None
+            failed += not expect("каталог bond_yield_daily: 13 метрик",
+                                 bond_yield_catalog_n == 13,
+                                 f"рядов: {bond_yield_catalog_n}, want 13 — прогнать "
+                                 "make import STAT=bond_yield")
+            raw_bond_yield = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM bond_yield_daily"}))
+            raw_bond_yield_denied = "ACCESS_DENIED" in raw_bond_yield or "Not enough privileges" in raw_bond_yield
+            failed += not expect("сырая bond_yield_daily закрыта", raw_bond_yield_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_bond_yield_denied
+                                 else raw_bond_yield[:200])
+
             for table, label in (("minfin_ofz_auction", "аукционы ОФЗ"),
                                  ("minfin_debt_stock", "запас внутреннего/внешнего долга и ОФЗ"),
                                  ("minfin_debt_service", "обслуживание и факт заимствований")):
