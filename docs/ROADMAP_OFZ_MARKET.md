@@ -144,8 +144,10 @@
 | Поле | Значение |
 |---|---|
 | Приоритет | P0 |
-| Зависит от | `transaq_securities_info` |
-| Статус | ❌ |
+| Зависит от | `transaq_securities_info`; фактически — MOEX ISS `bondization` (Transaq не даёт полного графика) |
+| Issue | [#379](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/379) |
+| Статус | 🔶 In Progress |
+| Спека / план | [spec](superpowers/specs/2026-12-06-moex-bond-cashflows-design.md), [plan](superpowers/plans/2026-12-06-moex-bond-cashflows.md) |
 
 **Цель.** Витрина `v_bond_cashflow_calendar` для прогноза денежного потока и ГО.
 
