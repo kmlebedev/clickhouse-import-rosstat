@@ -1,12 +1,12 @@
 {
 "amortizations": {
-	"columns": ["isin", "name", "issuevalue", "amortdate", "facevalue", "initialfacevalue", "faceunit", "valueprc", "value", "value_rub", "data_source", "secid", "primary_boardid"], 
+	"columns": ["isin", "name", "issuevalue", "amortdate", "facevalue", "initialfacevalue", "faceunit", "valueprc", "value", "value_rub", "data_source", "secid", "primary_boardid"],
 	"data": [
 		["RU000A1056U0", "Газпром капитал ООО ЗО27-1-Д", 402348000, "2027-03-23", 1000, 1000, "USD", 100, 1000, 83378.2, "maturity", "RU000A1056U0", "TQCB"]
 	]
 },
 "coupons": {
-	"columns": ["isin", "name", "issuevalue", "coupondate", "recorddate", "startdate", "initialfacevalue", "facevalue", "faceunit", "value", "valueprc", "value_rub", "secid", "primary_boardid"], 
+	"columns": ["isin", "name", "issuevalue", "coupondate", "recorddate", "startdate", "initialfacevalue", "facevalue", "faceunit", "value", "valueprc", "value_rub", "secid", "primary_boardid"],
 	"data": [
 		["RU000A1056U0", "Газпром капитал ООО ЗО27-1-Д", 402348000, "2022-09-23", "2022-09-22", "2022-09-20", 1000, 1000, "USD", 24.75, 4.9500000000, 1480.84, "RU000A1056U0", "TQCB"],
 		["RU000A1056U0", "Газпром капитал ООО ЗО27-1-Д", 402348000, "2023-03-23", "2023-03-22", "2022-09-23", 1000, 1000, "USD", 24.7499548444, 4.9500000000, 1904.66, "RU000A1056U0", "TQCB"],
@@ -21,7 +21,7 @@
 	]
 },
 "offers": {
-	"columns": ["isin", "name", "issuevalue", "offerdate", "offerdatestart", "offerdateend", "facevalue", "faceunit", "price", "value", "agent", "offertype", "secid", "primary_boardid"], 
+	"columns": ["isin", "name", "issuevalue", "offerdate", "offerdatestart", "offerdateend", "facevalue", "faceunit", "price", "value", "agent", "offertype", "secid", "primary_boardid"],
 	"data": [
 
 	]
