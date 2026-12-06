@@ -206,6 +206,9 @@ func TestBondYieldViews(t *testing.T) {
 	if !strings.Contains(vBondYield.Select, "max(date) AS date") {
 		t.Fatalf("base view does not pick the latest date per secid:\n%s", vBondYield.Select)
 	}
+	if !strings.Contains(vBondYield.Select, "y.maturity_date > today()") {
+		t.Fatalf("base view does not filter matured bonds:\n%s", vBondYield.Select)
+	}
 
 	if !strings.Contains(vCorporateFxBondYield.Select, "FROM v_bond_yield") {
 		t.Fatalf("fx view does not read v_bond_yield:\n%s", vCorporateFxBondYield.Select)

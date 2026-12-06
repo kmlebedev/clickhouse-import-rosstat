@@ -64,8 +64,9 @@ INNER JOIN (
     FROM bond_yield_daily FINAL
     GROUP BY secid
 ) AS l ON y.secid = l.secid AND y.date = l.date
-WHERE y.board IN ('TQCB', 'TQOB')`,
-	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому выпуску: " +
+WHERE y.board IN ('TQCB', 'TQOB')
+  AND (y.maturity_date IS NULL OR y.maturity_date > today())`,
+	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому активному выпуску: " +
 		"цена и валюта из Transaq, полный график купонов/амортизации/оферт из MOEX bondization. " +
 		"YTM/YTP/YTC/YTW — эффективная годовая доходность ACT/365 в % годовых; выбранная " +
 		"yield_to_put_or_maturity — к ближайшей будущей put-оферте, иначе к погашению. " +
