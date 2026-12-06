@@ -64,15 +64,14 @@ INNER JOIN (
     FROM bond_yield_daily FINAL
     GROUP BY secid
 ) AS l ON y.secid = l.secid AND y.date = l.date
-WHERE y.board IN ('TQCB', 'TQOB')
-  AND (y.maturity_date IS NULL OR y.maturity_date > today())`,
-	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому активному выпуску: " +
+WHERE y.board IN ('TQCB', 'TQOB')`,
+	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому выпуску: " +
 		"цена и валюта из Transaq, полный график купонов/амортизации/оферт из MOEX bondization. " +
 		"YTM/YTP/YTC/YTW — эффективная годовая доходность ACT/365 в % годовых; выбранная " +
 		"yield_to_put_or_maturity — к ближайшей будущей put-оферте, иначе к погашению. " +
 		"НКД считается из текущего купонного периода MOEX в валюте выпуска, а не из нулевого " +
 		"Transaq accruedint. clean_price — % номинала, dirty_price и accrued_interest — валюта " +
-		"выпуска. calculation_status отделяет no_price/unknown_coupon/no_solution от ok; " +
+		"выпуска. calculation_status отделяет no_price/unknown_coupon/missing_schedule/no_solution от ok; " +
 		"risk_flags — эвристики риска, не кредитный рейтинг. Аналитическая сортировка, не " +
 		"инвестиционная рекомендация.",
 	Columns: bondYieldColumnComments(),
@@ -89,9 +88,10 @@ var vCorporateFxBondYield = util.View{
        bid, ask, spread_bp, trade_count, last_trade_time,
        liquidity_status, risk_flags, risk_level, calculation_status, updated_at
 FROM v_bond_yield
-WHERE board = 'TQCB' AND currency != 'RUB' AND instrument_type = 'corporate_bond'`,
-	Comment: "Валютные корпоративные облигации MOEX (TQCB, валюта номинала не RUB) с фактической " +
-		"доходностью на последнюю дату расчёта: купоны и амортизация из MOEX bondization, " +
+WHERE board = 'TQCB' AND currency NOT IN ('', 'RUB') AND instrument_type = 'corporate_bond'
+  AND (maturity_date IS NULL OR maturity_date > today())`,
+	Comment: "Активные валютные корпоративные облигации MOEX (TQCB, валюта номинала задана и не RUB, " +
+		"maturity_date > today()) с фактической доходностью на последнюю дату расчёта: купоны и амортизация из MOEX bondization, " +
 		"цена/bid-ask/валюта из Transaq. Доходность — в валюте выпуска, без пересчёта в рубли " +
 		"и без прогноза курса. Строки с calculation_status != 'ok' сохранены, чтобы видеть " +
 		"покрытие и причины (no_price, unknown_coupon); для рейтинга используйте " +
@@ -129,7 +129,7 @@ func bondYieldColumnComments() map[string]string {
 		"board":                    "Режим торгов MOEX: TQCB — корпоративные, TQOB — ОФЗ",
 		"short_name":               "Короткое имя выпуска",
 		"instrument_type":          "ofz_bond — ОФЗ; corporate_bond — корпоративный выпуск TQCB",
-		"currency":                 "Валюта номинала: приоритет у transaq_securities.currency/currencyid, иначе MOEX FACEUNIT",
+		"currency":                 "Валюта номинала: приоритет у transaq_securities.currency, иначе MOEX FACEUNIT; currencyid — валюта расчётов и не используется",
 		"face_value":               "Номинал на дату расчёта, в валюте выпуска",
 		"maturity_date":            "Дата погашения из графика MOEX; NULL — бессрочный выпуск или нет строки maturity",
 		"put_date":                 "Ближайшая будущая put-оферта из графика MOEX; NULL — оферты нет",

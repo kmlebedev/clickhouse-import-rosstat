@@ -13,7 +13,7 @@
 
 - `transaq_securities_info` — 4 074 строки; в native-пути есть `coupon_date`, `coupon_value`, `coupon_period`, `mat_date`, `facevalue`, но нет полного графика, амортизации и цепочки оферт.
 - `accruedint`, `buyback*`, `put_call` в native-пути нулевые/не восстановлены.
-- `transaq_securities` после PR [transaq-clickhouse-exporter#20](https://github.com/kmlebedev/transaq-clickhouse-exporter/pull/20) хранит `currency`/`currencyid`; в локальной БД колонки уже созданы, но заполнятся следующим сеансом экспортёра.
+- `transaq_securities` после PR [transaq-clickhouse-exporter#20](https://github.com/kmlebedev/transaq-clickhouse-exporter/pull/20) хранит `currency` (валюта номинала) и `currencyid` (валюта расчётов); в локальной БД колонки уже созданы, но заполнятся следующим сеансом экспортёра. Для валюты номинала используется только `currency`: `currencyid` у FX-бумаг приходит как RUB.
 - `transaq_trades`/`transaq_quotes` локально пусты (нет рыночной подписки); на staging/рабочем контуре они должны быть непустыми.
 
 Отсюда: Transaq — вселенная, цена, bid/ask, валюта и текущий купон; MOEX `bondization` — статический график. Если Transaq-цены нет, бумага получает `no_price`, а не выдуманную цену.
@@ -25,7 +25,7 @@
 `bond_yield` читает:
 
 - `v_bond_cashflow_calendar` — график, `face_value`, `currency`, `board`, `instrument_type`, `maturity`/`amortization`/`put`/`call`/`coupon`;
-- `transaq_securities` — `currency`/`currencyid`, `shortname`, `lotsize`; `currency` приоритетнее MOEX-валюты, пустая — fallback на cashflow;
+- `transaq_securities` — `currency` (валюта номинала), `shortname`, `lotsize`; `currency` приоритетнее MOEX-валюты, пустая — fallback на cashflow; `currencyid` — валюта расчётов режима (у FX-бумаг RUB) и для валюты номинала не используется;
 - `transaq_trades` — последняя сделка (`argMax(price, time)`), число сделок за день;
 - `transaq_quotes` — лучший bid/ask по уровням (`maxIf(price, buy > 0)`, `minIf(price, Sell > 0)`), если сделки нет;
 - `transaq_candles` — последний дневной close как последний fallback;
@@ -38,13 +38,16 @@
 - НКД в валюте — из текущего купонного периода MOEX: `coupon.amount × elapsed / period`; `period_start` и следующая `coupon.date`.
 - Dirty price — `clean_price × face_value / 100 + accrued`.
 - Купоны/амортизация/погашение — будущие строки графика. Если для будущего купона `amount IS NULL` — `unknown_coupon`, число не считается.
+- График считается полным, только если между будущими купонами и от последнего купона до ближайшего погашения/амортизации нет разрыва больше 1.5 купонных периодов; иначе `missing_schedule`, число не считается. MOEX bondization для части флоатеров публикует только известные купоны: без этой проверки YTM молча считался бы по неполному графику (например, 1–4% вместо 9–11%).
+- Контрольная сверка 2026-12-06: `RU000A1056U0` с полным графиком — наш YTM 8.049% против MOEX `YIELDATPREVWAPRICE` 7.99% (расхождение 0.06 п.п.); `RU000A10BGH8`, `RU000A10BRM5`, `RU000A10DBZ7`, `RU000A10EAM5` с обрывом купонов — `missing_schedule`, а не выдуманный YTM.
 - Put: ближайшая будущая `put`-оферта; потоки обрезаются датой оферты, добавляется остаток номинала × цена оферты (по умолчанию 100, флаг `offer_price_assumed`). Call — отдельный `ytc`; в рейтинг по умолчанию не идёт.
 - `yield_to_put_or_maturity` — к ближайшей put, иначе к погашению; `ytm`, `ytp`, `ytc`, `ytw` — отдельно.
 - Effective yield — ACT/365, бисекция; `current_yield` — текущий купон, аннуализированный к clean price.
 - Дюрация — Macaulay/modified по тем же потокам.
 - `calculation_status`: `ok`, `no_price`, `missing_schedule`, `unknown_coupon`, `missing_accrued`, `no_solution`, `unsupported_perpetual`.
 - `risk_flags`: `high_yield_gt_40`, `very_high_yield_gt_80`, `no_bid`, `no_trades`, `low_turnover`, `wide_spread`, `list_level_3` (если появится), `price_stale`, `put_within_90d`, `amortizing`, `foreign_sovereign_issuer`, `supranational_issuer`, `rating_missing`, `yield_outlier`, `calc_mismatch`, `offer_price_assumed`.
-- `risk_level`: `high` при `very_high_yield`/`no_bid`/`price_stale`/`yield_outlier`; `medium` при `high_yield`/`wide_spread`/`low_turnover`/`foreign_sovereign`/`supranational`; иначе `low`.
+- `risk_level`: `high` при `very_high_yield`/`no_bid`/`price_stale`/`yield_outlier`; `medium` при `high_yield`/`wide_spread`/`low_turnover`/`no_trades`; иначе `low`.
+- `list_level_3`, `foreign_sovereign_issuer`, `supranational_issuer`, `rating_missing`, `calc_mismatch` в этом пункте не выставляются: нет источника уровня листинга/эмитента/рейтинга и сверки с MOEX effective; поля появятся вместе с таким источником, а не по догадке.
 - Кредитный рейтинг не импортируется; в описании витрины — «аналитическая сортировка, не рекомендация».
 
 ## 5. Схема
@@ -54,8 +57,8 @@
 Витрины:
 
 - `v_bond_yield` — последняя дата по каждому `secid`, все TQCB/TQOB;
-- `v_corporate_fx_bond_yield` — `board='TQCB'`, `currency != 'RUB'`, `instrument_type='corporate_bond'`;
-- `v_corporate_fx_bond_top` — те же, `calculation_status='ok'`, `liquidity_status IN ('traded','quoted')`, `rank` по `yield_to_put_or_maturity DESC`, tie `trade_count DESC`.
+- `v_corporate_fx_bond_yield` — активные бумаги: `board='TQCB'`, `currency NOT IN ('', 'RUB')`, `instrument_type='corporate_bond'`, `maturity_date IS NULL OR maturity_date > today()`;
+- `v_corporate_fx_bond_top` — те же активные бумаги, `calculation_status='ok'`, `liquidity_status IN ('traded','quoted')`, `rank` по `yield_to_put_or_maturity DESC`, tie `trade_count DESC`.
 
 `GRANT SELECT` на три витрины; сырые `transaq_*` и `bond_yield_daily` агенту не выдаются.
 

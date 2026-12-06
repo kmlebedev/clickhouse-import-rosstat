@@ -3,6 +3,7 @@ package bonds
 import (
 	"errors"
 	"math"
+	"sort"
 	"time"
 )
 
@@ -191,6 +192,16 @@ func daysBetween(from, to time.Time) int {
 	return int(dateOnly(to).Sub(dateOnly(from)).Hours() / 24)
 }
 
+func hasFutureAmortization(rows []cashflowRow, settle time.Time) bool {
+	settle = dateOnly(settle)
+	for _, row := range rows {
+		if row.Kind == "amortization" && dateOnly(row.CashflowDate).After(settle) {
+			return true
+		}
+	}
+	return false
+}
+
 // scheduleFlows converts future cash-flow rows into the flows used for yield.
 // A future coupon with no amount makes the whole calculation unknown_coupon:
 // substituting zero or the previous coupon would invent a number.
@@ -370,6 +381,91 @@ func spreadBasisPoints(bid, ask *float64) *float64 {
 	return &spread
 }
 
+func finalizeBondYield(result bondYieldResult, settle time.Time, price bondPrice,
+	rows []cashflowRow, amortizing, assumedOffer bool) bondYieldResult {
+	result.SpreadBP = spreadBasisPoints(price.Bid, price.Ask)
+	result.LiquidityStatus = liquidityStatus(price)
+	putDate, _, hasPut := firstFutureOffer(rows, settle, "put")
+	result.RiskFlags = riskFlags(settle, price, result, putDate, amortizing, hasPut, assumedOffer)
+	result.RiskLevel = riskLevel(result.RiskFlags)
+	return result
+}
+
+// scheduleGapStatus detects a coupon schedule that MOEX published only up to
+// the currently known coupon. Without this check a bond whose coupons stop a
+// year before maturity would get a plausible but wrong YTM from the remaining
+// principal flows. A gap longer than 1.5 coupon periods between future coupons
+// or between the last coupon and the horizon (next principal flow, put/call or
+// maturity) is treated as a missing schedule; zero-coupon bonds (no coupon
+// rows) are not affected. The caller checks each horizon separately: a putable
+// bond may have a complete schedule up to the put and unknown coupons after it.
+func scheduleGapStatus(rows []cashflowRow, settle, horizon time.Time) string {
+	settle = dateOnly(settle)
+	horizon = dateOnly(horizon)
+	if horizon.IsZero() {
+		return ""
+	}
+	type couponPeriod struct {
+		date  time.Time
+		start time.Time
+	}
+	coupons := make([]couponPeriod, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind != "coupon" {
+			continue
+		}
+		date := dateOnly(row.CashflowDate)
+		if date.After(horizon) {
+			continue
+		}
+		coupons = append(coupons, couponPeriod{date: date, start: dateOnly(row.PeriodStart)})
+	}
+	if len(coupons) == 0 {
+		return ""
+	}
+	sort.Slice(coupons, func(i, j int) bool { return coupons[i].date.Before(coupons[j].date) })
+
+	last := coupons[len(coupons)-1]
+	period := 0
+	if !last.start.IsZero() && last.date.After(last.start) {
+		period = daysBetween(last.start, last.date)
+	}
+	if period <= 0 && len(coupons) >= 2 {
+		period = daysBetween(coupons[len(coupons)-2].date, last.date)
+	}
+	if period <= 0 {
+		return ""
+	}
+	maxGap := period * 3 / 2
+
+	for i := 1; i < len(coupons); i++ {
+		if !coupons[i].date.After(settle) {
+			continue
+		}
+		if daysBetween(coupons[i-1].date, coupons[i].date) > maxGap {
+			return calcStatusMissingSchedule
+		}
+	}
+
+	end := time.Time{}
+	for _, row := range rows {
+		if row.Kind != "amortization" && row.Kind != "maturity" {
+			continue
+		}
+		date := dateOnly(row.CashflowDate)
+		if date.After(last.date) && !date.After(horizon) && (end.IsZero() || date.Before(end)) {
+			end = date
+		}
+	}
+	if end.IsZero() {
+		end = horizon
+	}
+	if end.After(last.date) && daysBetween(last.date, end) > maxGap {
+		return calcStatusMissingSchedule
+	}
+	return ""
+}
+
 func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, price bondPrice) bondYieldResult {
 	settle = dateOnly(settle)
 	result := bondYieldResult{
@@ -386,48 +482,44 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 	}
 	if meta.FaceValue <= 0 {
 		result.CalculationStatus = calcStatusMissingSchedule
-		return result
+		return finalizeBondYield(result, settle, price, rows, false, false)
 	}
+	amortizing := hasFutureAmortization(rows, settle)
 
 	flows, status := scheduleFlows(settle, rows)
 	if status != "" {
 		result.CalculationStatus = status
-		return result
+		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	if len(flows) == 0 {
 		result.CalculationStatus = calcStatusMissingSchedule
-		return result
+		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	redemption := false
-	amortizing := false
 	for _, flow := range flows {
 		if flow.kind == "maturity" || flow.kind == "amortization" {
 			redemption = true
 		}
-		if flow.kind == "amortization" {
-			amortizing = true
-		}
 	}
 	if !redemption {
 		result.CalculationStatus = calcStatusUnsupportedPerpetual
-		return result
+		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	result.CashflowCount = len(flows)
-
-	if price.Clean == nil || *price.Clean <= 0 {
-		result.CalculationStatus = calcStatusNoPrice
-		result.LiquidityStatus = liquidityNone
-		result.RiskFlags = riskFlags(settle, price, result, time.Time{}, amortizing, false, false)
-		result.RiskLevel = riskLevel(result.RiskFlags)
-		return result
-	}
+	maturityGap := scheduleGapStatus(rows, settle, meta.Maturity)
 
 	accrued, ok := accruedInterest(settle, rows)
 	if !ok {
 		result.CalculationStatus = calcStatusMissingAccrued
-		return result
+		return finalizeBondYield(result, settle, price, rows, amortizing, false)
 	}
 	result.AccruedInterest = &accrued
+
+	if price.Clean == nil || *price.Clean <= 0 {
+		result.CalculationStatus = calcStatusNoPrice
+		return finalizeBondYield(result, settle, price, rows, amortizing, false)
+	}
+
 	dirty := *price.Clean*meta.FaceValue/100 + accrued
 	result.DirtyPrice = &dirty
 	dirtyPercent := dirty / meta.FaceValue * 100
@@ -437,12 +529,14 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		full = append(full, flow.bondCashflow)
 	}
 
-	if ytm, err := effectiveYield(settle, dirtyPercent, full, meta.FaceValue); err == nil {
-		result.YTM = &ytm
-		if duration, durationErr := macaulayDuration(settle, ytm, full); durationErr == nil {
-			result.Duration = &duration
-			modified := duration / (1 + ytm/100)
-			result.ModifiedDuration = &modified
+	if maturityGap == "" {
+		if ytm, err := effectiveYield(settle, dirtyPercent, full, meta.FaceValue); err == nil {
+			result.YTM = &ytm
+			if duration, durationErr := macaulayDuration(settle, ytm, full); durationErr == nil {
+				result.Duration = &duration
+				modified := duration / (1 + ytm/100)
+				result.ModifiedDuration = &modified
+			}
 		}
 	}
 
@@ -454,7 +548,8 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 
 	assumedOffer := false
 	putDate, putPrice, hasPut := firstFutureOffer(rows, settle, "put")
-	if hasPut && (meta.Maturity.IsZero() || putDate.Before(dateOnly(meta.Maturity))) {
+	if hasPut && (meta.Maturity.IsZero() || putDate.Before(dateOnly(meta.Maturity))) &&
+		scheduleGapStatus(rows, settle, putDate) == "" {
 		putFlows, assumed := offerFlows(flows, meta.FaceValue, putDate, putPrice)
 		assumedOffer = assumedOffer || assumed
 		if ytp, err := effectiveYield(settle, dirtyPercent, putFlows, meta.FaceValue); err == nil {
@@ -464,7 +559,8 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		}
 	}
 	if callDate, callPrice, found := firstFutureOffer(rows, settle, "call"); found &&
-		(meta.Maturity.IsZero() || callDate.Before(dateOnly(meta.Maturity))) {
+		(meta.Maturity.IsZero() || callDate.Before(dateOnly(meta.Maturity))) &&
+		scheduleGapStatus(rows, settle, callDate) == "" {
 		callFlows, assumed := offerFlows(flows, meta.FaceValue, callDate, callPrice)
 		assumedOffer = assumedOffer || assumed
 		if ytc, err := effectiveYield(settle, dirtyPercent, callFlows, meta.FaceValue); err == nil {
@@ -480,7 +576,13 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 		result.YieldDateType = "maturity"
 	}
 	if result.YieldToPutOrMaturity == nil {
-		result.CalculationStatus = calcStatusNoSolution
+		result.YieldDate = time.Time{}
+		result.YieldDateType = ""
+		if maturityGap != "" {
+			result.CalculationStatus = maturityGap
+		} else {
+			result.CalculationStatus = calcStatusNoSolution
+		}
 	} else {
 		result.CalculationStatus = calcStatusOK
 	}
@@ -493,12 +595,7 @@ func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, 
 			result.CurrentYield = &current
 		}
 	}
-	result.SpreadBP = spreadBasisPoints(price.Bid, price.Ask)
-	result.LiquidityStatus = liquidityStatus(price)
-
-	result.RiskFlags = riskFlags(settle, price, result, putDate, amortizing, hasPut, assumedOffer)
-	result.RiskLevel = riskLevel(result.RiskFlags)
-	return result
+	return finalizeBondYield(result, settle, price, rows, amortizing, assumedOffer)
 }
 
 func lastFlowDate(flows []bondScheduleFlow) time.Time {

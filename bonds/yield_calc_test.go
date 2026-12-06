@@ -124,14 +124,26 @@ func TestComputeBondYieldUnknownCoupon(t *testing.T) {
 	if got.YTM != nil {
 		t.Fatalf("ytm = %v, want nil", *got.YTM)
 	}
+	if got.LiquidityStatus == "" || got.RiskLevel == "" {
+		t.Fatalf("unknown_coupon row must keep liquidity/risk metadata: %+v", got)
+	}
 }
 
 func TestComputeBondYieldNoPrice(t *testing.T) {
 	meta := bondYieldMeta{SecID: "NP", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB", FaceValue: 1000, Maturity: date(2027, time.January, 1)}
-	rows := []cashflowRow{{SecID: "NP", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)}}
-	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{})
+	rows := []cashflowRow{
+		{SecID: "NP", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "NP", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+	}
+	got := computeBondYield(date(2026, time.March, 1), meta, rows, bondPrice{})
 	if got.CalculationStatus != "no_price" {
 		t.Fatalf("status = %q, want no_price", got.CalculationStatus)
+	}
+	if got.AccruedInterest == nil || *got.AccruedInterest <= 0 {
+		t.Fatalf("accrued = %v, want positive even without price", got.AccruedInterest)
+	}
+	if got.DirtyPrice != nil {
+		t.Fatalf("dirty price = %v, want nil without price", *got.DirtyPrice)
 	}
 }
 
@@ -145,5 +157,106 @@ func TestComputeBondYieldRiskFlags(t *testing.T) {
 	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{Clean: floatPtr(50), Source: "transaq_trade"})
 	if got.RiskLevel != "high" {
 		t.Fatalf("risk level = %q, want high; flags=%q", got.RiskLevel, got.RiskFlags)
+	}
+}
+
+func TestComputeBondYieldCallIsSeparateFromChosenYield(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "CALL", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "CALL", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "CALL", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "CALL", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+		{SecID: "CALL", Kind: "call", CashflowDate: date(2026, time.July, 1), Price: floatPtr(100)},
+	}
+	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.YTC == nil {
+		t.Fatal("ytc = nil, want call yield")
+	}
+	if got.YieldDateType != "maturity" {
+		t.Fatalf("yield date type = %q, want maturity: call must not be chosen", got.YieldDateType)
+	}
+	if got.YieldToPutOrMaturity == nil || got.YTM == nil || !almostEqual(*got.YieldToPutOrMaturity, *got.YTM, 1e-9) {
+		t.Fatalf("chosen = %v, want ytm %v", got.YieldToPutOrMaturity, got.YTM)
+	}
+}
+
+func TestComputeBondYieldOfferPriceAssumed(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "PUTASSUMED", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "PUTASSUMED", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.January, 1), Amount: floatPtr(50)},
+		{SecID: "PUTASSUMED", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+		{SecID: "PUTASSUMED", Kind: "put", CashflowDate: date(2026, time.July, 1)},
+	}
+	got := computeBondYield(date(2026, time.January, 1), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.YTP == nil {
+		t.Fatal("ytp = nil, want put yield with assumed 100")
+	}
+	if !hasRiskFlag(got.RiskFlags, riskOfferAssumed) {
+		t.Fatalf("risk flags = %v, want %s", got.RiskFlags, riskOfferAssumed)
+	}
+}
+
+func TestComputeBondYieldIncompleteCouponSchedule(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "GAP", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "USD",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "GAP", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.June, 1), Amount: floatPtr(50)},
+		{SecID: "GAP", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+	}
+	got := computeBondYield(date(2026, time.June, 15), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.CalculationStatus != "missing_schedule" {
+		t.Fatalf("status = %q, want missing_schedule: %+v", got.CalculationStatus, got)
+	}
+	if got.YTM != nil {
+		t.Fatalf("ytm = %v, want nil on incomplete coupon schedule", *got.YTM)
+	}
+	if !got.YieldDate.IsZero() || got.YieldDateType != "" {
+		t.Fatalf("yield date = %s/%s, want empty when no yield", got.YieldDate, got.YieldDateType)
+	}
+}
+
+func TestComputeBondYieldPutUsesScheduleUpToPut(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "PUTGAP", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "PUTGAP", Kind: "coupon", CashflowDate: date(2026, time.July, 1), PeriodStart: date(2026, time.June, 1), Amount: floatPtr(50)},
+		{SecID: "PUTGAP", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+		{SecID: "PUTGAP", Kind: "put", CashflowDate: date(2026, time.July, 1), Price: floatPtr(100)},
+	}
+	got := computeBondYield(date(2026, time.June, 15), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.CalculationStatus != calcStatusOK {
+		t.Fatalf("status = %q, want ok: %+v", got.CalculationStatus, got)
+	}
+	if got.YTM != nil {
+		t.Fatalf("ytm = %v, want nil: coupons after put are unknown", *got.YTM)
+	}
+	if got.YTP == nil || got.YieldDateType != "put" {
+		t.Fatalf("ytp = %v, date type = %q, want put", got.YTP, got.YieldDateType)
+	}
+}
+
+func TestComputeBondYieldMissingCouponAfterSettle(t *testing.T) {
+	meta := bondYieldMeta{
+		SecID: "GAP2", Board: "TQCB", InstrumentType: "corporate_bond", Currency: "RUB",
+		FaceValue: 1000, Maturity: date(2027, time.January, 1),
+	}
+	rows := []cashflowRow{
+		{SecID: "GAP2", Kind: "coupon", CashflowDate: date(2026, time.January, 1), PeriodStart: date(2025, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "GAP2", Kind: "coupon", CashflowDate: date(2027, time.January, 1), PeriodStart: date(2026, time.July, 1), Amount: floatPtr(50)},
+		{SecID: "GAP2", Kind: "maturity", CashflowDate: date(2027, time.January, 1), Amount: floatPtr(1000)},
+	}
+	got := computeBondYield(date(2026, time.February, 1), meta, rows, bondPrice{Clean: floatPtr(100), Source: "transaq_trade"})
+	if got.CalculationStatus != calcStatusMissingSchedule || got.YTM != nil {
+		t.Fatalf("status = %q, ytm = %v; want missing_schedule with nil YTM", got.CalculationStatus, got.YTM)
 	}
 }

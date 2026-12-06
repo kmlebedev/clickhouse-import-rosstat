@@ -76,10 +76,7 @@ FROM v_bond_cashflow_calendar
 ORDER BY secid, date`
 
 	readTransaqSecuritiesQuery = `SELECT seccode, board,
-       anyIf(currency, currency != '') AS currency,
-       anyIf(currencyid, currencyid != '') AS currencyid,
-       any(shortname) AS shortname,
-       max(lotsize) AS lotsize
+       anyIf(currency, currency != '') AS currency
 FROM transaq_securities FINAL
 WHERE board IN ('TQCB', 'TQOB')
 GROUP BY seccode, board`
@@ -204,10 +201,22 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 		return 0, s.publish(ctx, conn)
 	}
 
-	securities := readTransaqSecurities(ctx, conn)
-	trades := readTransaqTrades(ctx, conn)
-	quotes := readTransaqQuotes(ctx, conn)
-	candles := readTransaqCandles(ctx, conn)
+	securities, err := readTransaqSecurities(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
+	trades, err := readTransaqTrades(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
+	quotes, err := readTransaqQuotes(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
+	candles, err := readTransaqCandles(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
 	logTransaqSecInfo(ctx, conn)
 	log.Infof("%s: выпусков=%d, transaq securities=%d, trades=%d, quotes=%d, candles=%d",
 		bondYieldTable, len(universe.Meta), len(securities), len(trades), len(quotes), len(candles))
@@ -349,6 +358,15 @@ func readCashflowUniverse(ctx context.Context, conn driver.Conn) (cashflowUniver
 	return universe, nil
 }
 
+func transaqTableExists(ctx context.Context, conn driver.Conn, table string) (bool, error) {
+	var count uint64
+	if err := conn.QueryRow(ctx,
+		"SELECT count() FROM system.tables WHERE database = currentDatabase() AND name = ?", table).Scan(&count); err != nil {
+		return false, fmt.Errorf("%s: check table %s: %w", bondYieldTable, table, err)
+	}
+	return count > 0, nil
+}
+
 func logTransaqSecInfo(ctx context.Context, conn driver.Conn) {
 	var count uint64
 	if err := conn.QueryRow(ctx, "SELECT count() FROM transaq_securities_info FINAL").Scan(&count); err != nil {
@@ -362,39 +380,51 @@ func logTransaqSecInfo(ctx context.Context, conn driver.Conn) {
 		bondYieldTable, count)
 }
 
-func readTransaqSecurities(ctx context.Context, conn driver.Conn) map[string]transaqSecurityMeta {
+func readTransaqSecurities(ctx context.Context, conn driver.Conn) (map[string]transaqSecurityMeta, error) {
 	result := make(map[string]transaqSecurityMeta)
+	exists, err := transaqTableExists(ctx, conn, "transaq_securities")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		log.Warnf("%s: transaq_securities нет — валюта берётся из MOEX FACEUNIT", bondYieldTable)
+		return result, nil
+	}
 	rows, err := conn.Query(ctx, readTransaqSecuritiesQuery)
 	if err != nil {
-		log.Warnf("%s: transaq_securities недоступна: %v", bondYieldTable, err)
-		return result
+		return nil, fmt.Errorf("%s: read transaq_securities: %w", bondYieldTable, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
-		var seccode, board, currency, currencyID, shortname string
-		var lotsize uint32
-		if err = rows.Scan(&seccode, &board, &currency, &currencyID, &shortname, &lotsize); err != nil {
-			log.Warnf("%s: scan transaq_securities: %v", bondYieldTable, err)
-			return result
+		var seccode, board, currency string
+		if err = rows.Scan(&seccode, &board, &currency); err != nil {
+			return nil, fmt.Errorf("%s: scan transaq_securities: %w", bondYieldTable, err)
 		}
 		code := cleanFixedString(seccode)
 		if code == "" {
 			continue
 		}
-		result[code+"|"+board] = transaqSecurityMeta{Currency: transaqCurrency(currency, currencyID)}
+		result[code+"|"+board] = transaqSecurityMeta{Currency: transaqCurrency(currency)}
 	}
 	if err = rows.Err(); err != nil {
-		log.Warnf("%s: transaq_securities rows: %v", bondYieldTable, err)
+		return nil, fmt.Errorf("%s: transaq_securities rows: %w", bondYieldTable, err)
 	}
-	return result
+	return result, nil
 }
 
-func readTransaqTrades(ctx context.Context, conn driver.Conn) map[string]transaqTradePrice {
+func readTransaqTrades(ctx context.Context, conn driver.Conn) (map[string]transaqTradePrice, error) {
 	result := make(map[string]transaqTradePrice)
+	exists, err := transaqTableExists(ctx, conn, "transaq_trades")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		log.Warnf("%s: transaq_trades нет — цена из котировок/свечей", bondYieldTable)
+		return result, nil
+	}
 	rows, err := conn.Query(ctx, readTransaqTradesQuery)
 	if err != nil {
-		log.Warnf("%s: transaq_trades недоступна: %v", bondYieldTable, err)
-		return result
+		return nil, fmt.Errorf("%s: read transaq_trades: %w", bondYieldTable, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -403,8 +433,7 @@ func readTransaqTrades(ctx context.Context, conn driver.Conn) map[string]transaq
 		var lastTime time.Time
 		var tradeCount uint64
 		if err = rows.Scan(&seccode, &board, &price, &lastTime, &tradeCount); err != nil {
-			log.Warnf("%s: scan transaq_trades: %v", bondYieldTable, err)
-			return result
+			return nil, fmt.Errorf("%s: scan transaq_trades: %w", bondYieldTable, err)
 		}
 		code := cleanFixedString(seccode)
 		if code == "" || price <= 0 {
@@ -413,17 +442,24 @@ func readTransaqTrades(ctx context.Context, conn driver.Conn) map[string]transaq
 		result[code+"|"+board] = transaqTradePrice{Price: price, Time: lastTime, TradeCount: uint32(tradeCount)}
 	}
 	if err = rows.Err(); err != nil {
-		log.Warnf("%s: transaq_trades rows: %v", bondYieldTable, err)
+		return nil, fmt.Errorf("%s: transaq_trades rows: %w", bondYieldTable, err)
 	}
-	return result
+	return result, nil
 }
 
-func readTransaqQuotes(ctx context.Context, conn driver.Conn) map[string]transaqQuotePrice {
+func readTransaqQuotes(ctx context.Context, conn driver.Conn) (map[string]transaqQuotePrice, error) {
 	result := make(map[string]transaqQuotePrice)
+	exists, err := transaqTableExists(ctx, conn, "transaq_quotes")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		log.Warnf("%s: transaq_quotes нет — цена из сделок/свечей", bondYieldTable)
+		return result, nil
+	}
 	rows, err := conn.Query(ctx, readTransaqQuotesQuery)
 	if err != nil {
-		log.Warnf("%s: transaq_quotes недоступна: %v", bondYieldTable, err)
-		return result
+		return nil, fmt.Errorf("%s: read transaq_quotes: %w", bondYieldTable, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -431,8 +467,7 @@ func readTransaqQuotes(ctx context.Context, conn driver.Conn) map[string]transaq
 		var bid, ask float64
 		var quoteTime time.Time
 		if err = rows.Scan(&seccode, &board, &bid, &ask, &quoteTime); err != nil {
-			log.Warnf("%s: scan transaq_quotes: %v", bondYieldTable, err)
-			return result
+			return nil, fmt.Errorf("%s: scan transaq_quotes: %w", bondYieldTable, err)
 		}
 		code := cleanFixedString(seccode)
 		if code == "" {
@@ -448,17 +483,24 @@ func readTransaqQuotes(ctx context.Context, conn driver.Conn) map[string]transaq
 		result[code+"|"+board] = quote
 	}
 	if err = rows.Err(); err != nil {
-		log.Warnf("%s: transaq_quotes rows: %v", bondYieldTable, err)
+		return nil, fmt.Errorf("%s: transaq_quotes rows: %w", bondYieldTable, err)
 	}
-	return result
+	return result, nil
 }
 
-func readTransaqCandles(ctx context.Context, conn driver.Conn) map[string]transaqCandlePrice {
+func readTransaqCandles(ctx context.Context, conn driver.Conn) (map[string]transaqCandlePrice, error) {
 	result := make(map[string]transaqCandlePrice)
+	exists, err := transaqTableExists(ctx, conn, "transaq_candles")
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		log.Warnf("%s: transaq_candles нет — бумаги без сделок/котировок получат no_price", bondYieldTable)
+		return result, nil
+	}
 	rows, err := conn.Query(ctx, readTransaqCandlesQuery)
 	if err != nil {
-		log.Warnf("%s: transaq_candles недоступна: %v", bondYieldTable, err)
-		return result
+		return nil, fmt.Errorf("%s: read transaq_candles: %w", bondYieldTable, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -466,8 +508,7 @@ func readTransaqCandles(ctx context.Context, conn driver.Conn) map[string]transa
 		var closePrice float64
 		var lastTime time.Time
 		if err = rows.Scan(&seccode, &closePrice, &lastTime); err != nil {
-			log.Warnf("%s: scan transaq_candles: %v", bondYieldTable, err)
-			return result
+			return nil, fmt.Errorf("%s: scan transaq_candles: %w", bondYieldTable, err)
 		}
 		code := cleanFixedString(seccode)
 		if code == "" || closePrice <= 0 {
@@ -476,9 +517,9 @@ func readTransaqCandles(ctx context.Context, conn driver.Conn) map[string]transa
 		result[code] = transaqCandlePrice{Close: closePrice, Time: lastTime}
 	}
 	if err = rows.Err(); err != nil {
-		log.Warnf("%s: transaq_candles rows: %v", bondYieldTable, err)
+		return nil, fmt.Errorf("%s: transaq_candles rows: %w", bondYieldTable, err)
 	}
-	return result
+	return result, nil
 }
 
 func buildBondYieldRows(settle, updatedAt time.Time, universe cashflowUniverse,
@@ -627,24 +668,23 @@ func maturityDate(rows []cashflowRow) time.Time {
 	return maturity
 }
 
-func transaqCurrency(currency, currencyID string) string {
-	for _, value := range []string{currency, currencyID} {
-		normalized := normalizeCurrency(strings.ToUpper(strings.TrimSpace(value)))
-		if len(normalized) != 3 {
-			continue
-		}
-		valid := true
-		for _, r := range normalized {
-			if r < 'A' || r > 'Z' {
-				valid = false
-				break
-			}
-		}
-		if valid {
-			return normalized
+// transaqCurrency нормализует валюту номинала из transaq_securities.currency.
+// currencyid не используется: это валюта расчётов режима, у FX-бумаг она
+// приходит как RUB и не отличает валютный выпуск от рублёвого.
+func transaqCurrency(value string) string {
+	normalized := normalizeCurrency(strings.ToUpper(strings.TrimSpace(value)))
+	if normalized == "RUR" {
+		normalized = "RUB"
+	}
+	if len(normalized) != 3 {
+		return ""
+	}
+	for _, r := range normalized {
+		if r < 'A' || r > 'Z' {
+			return ""
 		}
 	}
-	return ""
+	return normalized
 }
 
 func cleanFixedString(value string) string {

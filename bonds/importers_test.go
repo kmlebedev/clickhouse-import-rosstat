@@ -206,14 +206,12 @@ func TestBondYieldViews(t *testing.T) {
 	if !strings.Contains(vBondYield.Select, "max(date) AS date") {
 		t.Fatalf("base view does not pick the latest date per secid:\n%s", vBondYield.Select)
 	}
-	if !strings.Contains(vBondYield.Select, "y.maturity_date > today()") {
-		t.Fatalf("base view does not filter matured bonds:\n%s", vBondYield.Select)
-	}
 
 	if !strings.Contains(vCorporateFxBondYield.Select, "FROM v_bond_yield") {
 		t.Fatalf("fx view does not read v_bond_yield:\n%s", vCorporateFxBondYield.Select)
 	}
-	for _, want := range []string{"board = 'TQCB'", "currency != 'RUB'", "instrument_type = 'corporate_bond'"} {
+	for _, want := range []string{"board = 'TQCB'", "currency NOT IN ('', 'RUB')",
+		"instrument_type = 'corporate_bond'", "maturity_date IS NULL OR maturity_date > today()"} {
 		if !strings.Contains(vCorporateFxBondYield.Select, want) {
 			t.Fatalf("fx view does not contain %q:\n%s", want, vCorporateFxBondYield.Select)
 		}
@@ -297,17 +295,18 @@ func TestSelectBondPricePriority(t *testing.T) {
 
 func TestTransaqCurrency(t *testing.T) {
 	tests := []struct {
-		currency, currencyID, want string
+		currency, want string
 	}{
-		{"USD", "840", "USD"},
-		{"", "CNY", "CNY"},
-		{"sur", "", "RUB"},
-		{"", "840", ""},
-		{"", "", ""},
+		{"USD", "USD"},
+		{"cny", "CNY"},
+		{"sur", "RUB"},
+		{"RUR", "RUB"},
+		{"840", ""},
+		{"", ""},
 	}
 	for _, test := range tests {
-		if got := transaqCurrency(test.currency, test.currencyID); got != test.want {
-			t.Fatalf("transaqCurrency(%q, %q) = %q, want %q", test.currency, test.currencyID, got, test.want)
+		if got := transaqCurrency(test.currency); got != test.want {
+			t.Fatalf("transaqCurrency(%q) = %q, want %q", test.currency, got, test.want)
 		}
 	}
 }
