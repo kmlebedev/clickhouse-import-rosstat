@@ -19,7 +19,10 @@ const (
 	boardTQCB       = "TQCB"
 	boardTQOB       = "TQOB"
 	cashflowSource  = "moex_iss_bondization"
-	dateLayout      = "2006-01-02"
+	// cashflowParserVersion входит в issueHash: изменение классификации
+	// купонов/оферт должно перезапросить график, а не ждать scheduleMaxAge.
+	cashflowParserVersion = "2"
+	dateLayout            = "2006-01-02"
 )
 
 var moexBondBaseURLVar = moexBondBaseURL
@@ -233,10 +236,17 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			typ := strings.TrimSpace(cellString(row, offerType))
 			kind := "offer"
 			lower := strings.ToLower(typ)
-			if strings.Contains(lower, "call") {
+			switch {
+			case strings.Contains(lower, "call"):
 				kind = "call"
-			} else if strings.Contains(lower, "put") {
+			case strings.Contains(lower, "put"):
 				kind = "put"
+			case !sec.PutOptionDate.IsZero() && dateOnly(sec.PutOptionDate).Equal(dateOnly(d)):
+				// Живой MOEX отдаёт OFFERTYPE = "Оферта" без put/call в тексте;
+				// тип восстанавливается по датам опционов из снимка доски.
+				kind = "put"
+			case !sec.CallOptionDate.IsZero() && dateOnly(sec.CallOptionDate).Equal(dateOnly(d)):
+				kind = "call"
 			}
 			rows = append(rows, cashflowRow{
 				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
@@ -251,7 +261,12 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 }
 
 func issueHash(sec boardSecurity) string {
+	return issueHashWithVersion(cashflowParserVersion, sec)
+}
+
+func issueHashWithVersion(version string, sec boardSecurity) string {
 	parts := []string{
+		version,
 		sec.SecID, sec.Isin, sec.Board, sec.Currency, fmt.Sprintf("%.10f", sec.FaceValue),
 		sec.Maturity.Format(dateLayout), sec.CouponDetails, sec.BondType, sec.BondSubtype, sec.Sectype,
 		sec.OfferDate.Format(dateLayout), sec.PutOptionDate.Format(dateLayout),

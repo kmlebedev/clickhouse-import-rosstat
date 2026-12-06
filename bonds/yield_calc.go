@@ -1,0 +1,596 @@
+package bonds
+
+import (
+	"errors"
+	"math"
+	"time"
+)
+
+const (
+	calcStatusOK                   = "ok"
+	calcStatusNoPrice              = "no_price"
+	calcStatusMissingSchedule      = "missing_schedule"
+	calcStatusUnknownCoupon        = "unknown_coupon"
+	calcStatusMissingAccrued       = "missing_accrued"
+	calcStatusNoSolution           = "no_solution"
+	calcStatusUnsupportedPerpetual = "unsupported_perpetual"
+
+	priceSourceTrade  = "transaq_trade"
+	priceSourceQuote  = "transaq_quote"
+	priceSourceCandle = "transaq_candle"
+
+	liquidityTraded = "traded"
+	liquidityQuoted = "quoted"
+	liquidityStale  = "stale"
+	liquidityNone   = "none"
+
+	riskHighYield     = "high_yield_gt_40"
+	riskVeryHighYield = "very_high_yield_gt_80"
+	riskNoBid         = "no_bid"
+	riskNoTrades      = "no_trades"
+	riskLowTurnover   = "low_turnover"
+	riskWideSpread    = "wide_spread"
+	riskPriceStale    = "price_stale"
+	riskPutWithin90d  = "put_within_90d"
+	riskAmortizing    = "amortizing"
+	riskYieldOutlier  = "yield_outlier"
+	riskOfferAssumed  = "offer_price_assumed"
+
+	riskLevelHigh   = "high"
+	riskLevelMedium = "medium"
+	riskLevelLow    = "low"
+)
+
+var errBondYieldNoSolution = errors.New("bond yield: no solution")
+
+type bondCashflow struct {
+	Date   time.Time
+	Amount float64
+}
+
+type bondYieldMeta struct {
+	SecID          string
+	Isin           string
+	Board          string
+	ShortName      string
+	InstrumentType string
+	Currency       string
+	FaceValue      float64
+	Maturity       time.Time
+}
+
+type bondPrice struct {
+	Clean      *float64
+	Bid        *float64
+	Ask        *float64
+	Source     string
+	TradeCount uint32
+	Time       time.Time
+}
+
+type bondYieldResult struct {
+	SecID          string
+	Isin           string
+	Board          string
+	ShortName      string
+	InstrumentType string
+	Currency       string
+	FaceValue      float64
+	Maturity       time.Time
+
+	CalculationStatus    string
+	YTM                  *float64
+	YTP                  *float64
+	YTC                  *float64
+	YTW                  *float64
+	YieldToPutOrMaturity *float64
+	YieldDate            time.Time
+	YieldDateType        string
+	CashflowCount        int
+	AccruedInterest      *float64
+	DirtyPrice           *float64
+	CleanPrice           *float64
+	CouponRate           *float64
+	CurrentYield         *float64
+	Duration             *float64
+	ModifiedDuration     *float64
+	SpreadBP             *float64
+	LiquidityStatus      string
+	RiskFlags            []string
+	RiskLevel            string
+}
+
+type bondScheduleFlow struct {
+	bondCashflow
+	kind string
+}
+
+// effectiveYield solves the annual effective yield (ACT/365) for a dirty price
+// quoted in percent of face and cash flows in the issue currency.
+func effectiveYield(settle time.Time, dirtyPrice float64, flows []bondCashflow, faceValue float64) (float64, error) {
+	if dirtyPrice <= 0 || faceValue <= 0 || len(flows) == 0 {
+		return 0, errBondYieldNoSolution
+	}
+	settle = dateOnly(settle)
+	normalized := make([]bondCashflow, 0, len(flows))
+	for _, flow := range flows {
+		if flow.Amount <= 0 {
+			continue
+		}
+		normalized = append(normalized, bondCashflow{
+			Date:   dateOnly(flow.Date),
+			Amount: flow.Amount / faceValue * 100,
+		})
+	}
+	if len(normalized) == 0 {
+		return 0, errBondYieldNoSolution
+	}
+	f := func(rate float64) float64 {
+		var present float64
+		for _, flow := range normalized {
+			years := float64(daysBetween(settle, flow.Date)) / 365
+			present += flow.Amount / math.Pow(1+rate, years)
+		}
+		return present - dirtyPrice
+	}
+
+	lo, hi := -0.99, 10.0
+	flo, fhi := f(lo), f(hi)
+	if math.IsNaN(flo) || math.IsNaN(fhi) {
+		return 0, errBondYieldNoSolution
+	}
+	// A very short-dated or deeply discounted bond can need a yield above 1000%.
+	for fhi > 0 && hi < 1e9 {
+		hi *= 2
+		fhi = f(hi)
+	}
+	if math.IsNaN(fhi) || flo*fhi > 0 {
+		return 0, errBondYieldNoSolution
+	}
+	for i := 0; i < 200; i++ {
+		mid := (lo + hi) / 2
+		fmid := f(mid)
+		if fmid == 0 {
+			return mid * 100, nil
+		}
+		if flo*fmid < 0 {
+			hi = mid
+		} else {
+			lo = mid
+			flo = fmid
+		}
+	}
+	return (lo + hi) / 2 * 100, nil
+}
+
+// macaulayDuration returns Macaulay duration in years for the same ACT/365
+// discounting used by effectiveYield.
+func macaulayDuration(settle time.Time, yieldPercent float64, flows []bondCashflow) (float64, error) {
+	if len(flows) == 0 || math.IsNaN(yieldPercent) {
+		return 0, errBondYieldNoSolution
+	}
+	settle = dateOnly(settle)
+	rate := yieldPercent / 100
+	var present, weighted float64
+	for _, flow := range flows {
+		if flow.Amount <= 0 {
+			continue
+		}
+		years := float64(daysBetween(settle, flow.Date)) / 365
+		value := flow.Amount / math.Pow(1+rate, years)
+		present += value
+		weighted += years * value
+	}
+	if present <= 0 {
+		return 0, errBondYieldNoSolution
+	}
+	return weighted / present, nil
+}
+
+func daysBetween(from, to time.Time) int {
+	return int(dateOnly(to).Sub(dateOnly(from)).Hours() / 24)
+}
+
+// scheduleFlows converts future cash-flow rows into the flows used for yield.
+// A future coupon with no amount makes the whole calculation unknown_coupon:
+// substituting zero or the previous coupon would invent a number.
+func scheduleFlows(settle time.Time, rows []cashflowRow) ([]bondScheduleFlow, string) {
+	settle = dateOnly(settle)
+	flows := make([]bondScheduleFlow, 0, len(rows))
+	for _, row := range rows {
+		date := dateOnly(row.CashflowDate)
+		if !date.After(settle) {
+			continue
+		}
+		switch row.Kind {
+		case "coupon":
+			if row.Amount == nil || *row.Amount <= 0 {
+				return nil, calcStatusUnknownCoupon
+			}
+			flows = append(flows, bondScheduleFlow{bondCashflow{Date: date, Amount: *row.Amount}, row.Kind})
+		case "amortization", "maturity":
+			if row.Amount == nil {
+				return nil, calcStatusMissingSchedule
+			}
+			if *row.Amount <= 0 {
+				continue
+			}
+			flows = append(flows, bondScheduleFlow{bondCashflow{Date: date, Amount: *row.Amount}, row.Kind})
+		}
+	}
+	return flows, ""
+}
+
+// accruedInterest returns the accrued coupon in the issue currency from the
+// MOEX coupon period that contains settle. Transaq's accruedint is zero in the
+// native path and is not used.
+func accruedInterest(settle time.Time, rows []cashflowRow) (float64, bool) {
+	settle = dateOnly(settle)
+	var next *cashflowRow
+	var previous time.Time
+	for i := range rows {
+		row := &rows[i]
+		if row.Kind != "coupon" || row.Amount == nil || *row.Amount <= 0 {
+			continue
+		}
+		date := dateOnly(row.CashflowDate)
+		if date.After(settle) {
+			if next == nil || date.Before(dateOnly(next.CashflowDate)) {
+				next = row
+			}
+		} else if date.After(previous) {
+			previous = date
+		}
+	}
+	if next == nil {
+		return 0, true
+	}
+	start := dateOnly(next.PeriodStart)
+	if start.IsZero() {
+		start = previous
+	}
+	if start.IsZero() || !start.Before(settle) {
+		return 0, true
+	}
+	period := daysBetween(start, next.CashflowDate)
+	if period <= 0 {
+		return 0, false
+	}
+	elapsed := daysBetween(start, settle)
+	if elapsed < 0 || elapsed > period {
+		elapsed = 0
+	}
+	return *next.Amount * float64(elapsed) / float64(period), true
+}
+
+func firstFutureOffer(rows []cashflowRow, settle time.Time, kind string) (time.Time, *float64, bool) {
+	settle = dateOnly(settle)
+	var date time.Time
+	var price *float64
+	for _, row := range rows {
+		if row.Kind != kind {
+			continue
+		}
+		candidate := dateOnly(row.CashflowDate)
+		if !candidate.After(settle) {
+			continue
+		}
+		if date.IsZero() || candidate.Before(date) {
+			date = candidate
+			price = row.Price
+		}
+	}
+	return date, price, !date.IsZero()
+}
+
+// offerFlows truncates the schedule at the offer date and adds redemption of
+// the outstanding principal at the offer price (100 when not published).
+func offerFlows(flows []bondScheduleFlow, faceValue float64, offerDate time.Time, offerPrice *float64) ([]bondCashflow, bool) {
+	price := 100.0
+	assumed := false
+	if offerPrice != nil && *offerPrice > 0 {
+		price = *offerPrice
+	} else {
+		assumed = true
+	}
+	outstanding := faceValue
+	result := make([]bondCashflow, 0, len(flows)+1)
+	for _, flow := range flows {
+		if flow.Date.After(offerDate) {
+			continue
+		}
+		result = append(result, flow.bondCashflow)
+		if flow.kind == "amortization" || (flow.kind == "maturity" && flow.Date.Before(offerDate)) {
+			outstanding -= flow.Amount
+		}
+	}
+	if outstanding < 0 {
+		outstanding = 0
+	}
+	result = append(result, bondCashflow{Date: offerDate, Amount: outstanding * price / 100})
+	return result, assumed
+}
+
+func couponRate(settle time.Time, meta bondYieldMeta, rows []cashflowRow) *float64 {
+	settle = dateOnly(settle)
+	var next *cashflowRow
+	var previous time.Time
+	for i := range rows {
+		row := &rows[i]
+		if row.Kind != "coupon" || row.Amount == nil || *row.Amount <= 0 {
+			continue
+		}
+		date := dateOnly(row.CashflowDate)
+		if date.After(settle) {
+			if next == nil || date.Before(dateOnly(next.CashflowDate)) {
+				next = row
+			}
+		} else if date.After(previous) {
+			previous = date
+		}
+	}
+	if next == nil || meta.FaceValue <= 0 {
+		return nil
+	}
+	start := dateOnly(next.PeriodStart)
+	if start.IsZero() {
+		start = previous
+	}
+	period := daysBetween(start, next.CashflowDate)
+	if period <= 0 {
+		return nil
+	}
+	rate := *next.Amount * 365 / float64(period) / meta.FaceValue * 100
+	return &rate
+}
+
+func minYield(values ...*float64) *float64 {
+	var result *float64
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if result == nil || *value < *result {
+			copied := *value
+			result = &copied
+		}
+	}
+	return result
+}
+
+func spreadBasisPoints(bid, ask *float64) *float64 {
+	if bid == nil || ask == nil || *bid <= 0 || *ask <= 0 || *ask < *bid {
+		return nil
+	}
+	mid := (*bid + *ask) / 2
+	if mid <= 0 {
+		return nil
+	}
+	spread := (*ask - *bid) / mid * 10000
+	return &spread
+}
+
+func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, price bondPrice) bondYieldResult {
+	settle = dateOnly(settle)
+	result := bondYieldResult{
+		SecID:          meta.SecID,
+		Isin:           meta.Isin,
+		Board:          meta.Board,
+		ShortName:      meta.ShortName,
+		InstrumentType: meta.InstrumentType,
+		Currency:       meta.Currency,
+		FaceValue:      meta.FaceValue,
+		Maturity:       meta.Maturity,
+		CleanPrice:     price.Clean,
+		RiskLevel:      riskLevelLow,
+	}
+	if meta.FaceValue <= 0 {
+		result.CalculationStatus = calcStatusMissingSchedule
+		return result
+	}
+
+	flows, status := scheduleFlows(settle, rows)
+	if status != "" {
+		result.CalculationStatus = status
+		return result
+	}
+	if len(flows) == 0 {
+		result.CalculationStatus = calcStatusMissingSchedule
+		return result
+	}
+	redemption := false
+	amortizing := false
+	for _, flow := range flows {
+		if flow.kind == "maturity" || flow.kind == "amortization" {
+			redemption = true
+		}
+		if flow.kind == "amortization" {
+			amortizing = true
+		}
+	}
+	if !redemption {
+		result.CalculationStatus = calcStatusUnsupportedPerpetual
+		return result
+	}
+	result.CashflowCount = len(flows)
+
+	if price.Clean == nil || *price.Clean <= 0 {
+		result.CalculationStatus = calcStatusNoPrice
+		result.LiquidityStatus = liquidityNone
+		result.RiskFlags = riskFlags(settle, price, result, time.Time{}, amortizing, false, false)
+		result.RiskLevel = riskLevel(result.RiskFlags)
+		return result
+	}
+
+	accrued, ok := accruedInterest(settle, rows)
+	if !ok {
+		result.CalculationStatus = calcStatusMissingAccrued
+		return result
+	}
+	result.AccruedInterest = &accrued
+	dirty := *price.Clean*meta.FaceValue/100 + accrued
+	result.DirtyPrice = &dirty
+	dirtyPercent := dirty / meta.FaceValue * 100
+
+	full := make([]bondCashflow, 0, len(flows))
+	for _, flow := range flows {
+		full = append(full, flow.bondCashflow)
+	}
+
+	if ytm, err := effectiveYield(settle, dirtyPercent, full, meta.FaceValue); err == nil {
+		result.YTM = &ytm
+		if duration, durationErr := macaulayDuration(settle, ytm, full); durationErr == nil {
+			result.Duration = &duration
+			modified := duration / (1 + ytm/100)
+			result.ModifiedDuration = &modified
+		}
+	}
+
+	result.YieldDate = meta.Maturity
+	result.YieldDateType = "maturity"
+	if last := lastFlowDate(flows); result.YieldDate.IsZero() {
+		result.YieldDate = last
+	}
+
+	assumedOffer := false
+	putDate, putPrice, hasPut := firstFutureOffer(rows, settle, "put")
+	if hasPut && (meta.Maturity.IsZero() || putDate.Before(dateOnly(meta.Maturity))) {
+		putFlows, assumed := offerFlows(flows, meta.FaceValue, putDate, putPrice)
+		assumedOffer = assumedOffer || assumed
+		if ytp, err := effectiveYield(settle, dirtyPercent, putFlows, meta.FaceValue); err == nil {
+			result.YTP = &ytp
+			result.YieldDate = putDate
+			result.YieldDateType = "put"
+		}
+	}
+	if callDate, callPrice, found := firstFutureOffer(rows, settle, "call"); found &&
+		(meta.Maturity.IsZero() || callDate.Before(dateOnly(meta.Maturity))) {
+		callFlows, assumed := offerFlows(flows, meta.FaceValue, callDate, callPrice)
+		assumedOffer = assumedOffer || assumed
+		if ytc, err := effectiveYield(settle, dirtyPercent, callFlows, meta.FaceValue); err == nil {
+			result.YTC = &ytc
+		}
+	}
+
+	result.YTW = minYield(result.YTM, result.YTP, result.YTC)
+	result.YieldToPutOrMaturity = result.YTP
+	if result.YieldToPutOrMaturity == nil {
+		result.YieldToPutOrMaturity = result.YTM
+		result.YieldDate = meta.Maturity
+		result.YieldDateType = "maturity"
+	}
+	if result.YieldToPutOrMaturity == nil {
+		result.CalculationStatus = calcStatusNoSolution
+	} else {
+		result.CalculationStatus = calcStatusOK
+	}
+
+	if rate := couponRate(settle, meta, rows); rate != nil {
+		result.CouponRate = rate
+		cleanAmount := *price.Clean * meta.FaceValue / 100
+		if cleanAmount > 0 {
+			current := *rate * meta.FaceValue / 100 / cleanAmount * 100
+			result.CurrentYield = &current
+		}
+	}
+	result.SpreadBP = spreadBasisPoints(price.Bid, price.Ask)
+	result.LiquidityStatus = liquidityStatus(price)
+
+	result.RiskFlags = riskFlags(settle, price, result, putDate, amortizing, hasPut, assumedOffer)
+	result.RiskLevel = riskLevel(result.RiskFlags)
+	return result
+}
+
+func lastFlowDate(flows []bondScheduleFlow) time.Time {
+	var result time.Time
+	for _, flow := range flows {
+		if flow.Date.After(result) {
+			result = flow.Date
+		}
+	}
+	return result
+}
+
+func liquidityStatus(price bondPrice) string {
+	if price.Clean == nil || *price.Clean <= 0 {
+		return liquidityNone
+	}
+	switch price.Source {
+	case priceSourceTrade:
+		return liquidityTraded
+	case priceSourceQuote:
+		return liquidityQuoted
+	case priceSourceCandle:
+		return liquidityStale
+	default:
+		return liquidityNone
+	}
+}
+
+func riskFlags(settle time.Time, price bondPrice, result bondYieldResult,
+	putDate time.Time, amortizing, hasPut, assumedOffer bool) []string {
+	flags := make([]string, 0, 8)
+	chosen := result.YieldToPutOrMaturity
+	if chosen != nil {
+		if *chosen > 80 {
+			flags = append(flags, riskVeryHighYield)
+		}
+		if *chosen > 40 {
+			flags = append(flags, riskHighYield)
+		}
+		if *chosen > 150 {
+			flags = append(flags, riskYieldOutlier)
+		}
+	}
+	if amortizing {
+		flags = append(flags, riskAmortizing)
+	}
+	if hasPut && !putDate.IsZero() && daysBetween(settle, putDate) <= 90 {
+		flags = append(flags, riskPutWithin90d)
+	}
+	if assumedOffer {
+		flags = append(flags, riskOfferAssumed)
+	}
+	if price.Source == priceSourceQuote && (price.Bid == nil || *price.Bid <= 0) {
+		flags = append(flags, riskNoBid)
+	}
+	if price.TradeCount == 0 && price.Source != priceSourceTrade {
+		flags = append(flags, riskNoTrades)
+	}
+	if price.TradeCount > 0 && price.TradeCount < 3 {
+		flags = append(flags, riskLowTurnover)
+	}
+	spread := spreadBasisPoints(price.Bid, price.Ask)
+	if spread != nil && *spread > 200 {
+		flags = append(flags, riskWideSpread)
+	}
+	if !price.Time.IsZero() && daysBetween(price.Time, settle) > 3 {
+		flags = append(flags, riskPriceStale)
+	}
+	return flags
+}
+
+func riskLevel(flags []string) string {
+	high := map[string]bool{
+		riskVeryHighYield: true,
+		riskNoBid:         true,
+		riskPriceStale:    true,
+		riskYieldOutlier:  true,
+	}
+	medium := map[string]bool{
+		riskHighYield:   true,
+		riskWideSpread:  true,
+		riskLowTurnover: true,
+		riskNoTrades:    true,
+	}
+	level := riskLevelLow
+	for _, flag := range flags {
+		if high[flag] {
+			return riskLevelHigh
+		}
+		if medium[flag] {
+			level = riskLevelMedium
+		}
+	}
+	return level
+}

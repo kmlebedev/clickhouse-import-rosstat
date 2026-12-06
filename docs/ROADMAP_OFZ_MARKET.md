@@ -339,6 +339,9 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | `v_vdo_issuer` | view | вселенная ВДО и эмитент |
 | `v_bond_liquidity` | view | ликвидность и микроструктура |
 | `v_bond_cashflow_calendar` | view | купоны, амортизация, оферты |
+| `v_bond_yield` | view | фактическая доходность к погашению/оферте по выпуску |
+| `v_corporate_fx_bond_yield` | view | валютные корпоративные облигации TQCB |
+| `v_corporate_fx_bond_top` | view | топ валютных корпоративных бумаг по доходности |
 | `v_transaq_net_flows` | view | минутные объёмы покупок/продаж и нетто по сделкам |
 | `v_transaq_net_flows_daily` | view | дневные объёмы покупок/продаж и нетто по сделкам |
 

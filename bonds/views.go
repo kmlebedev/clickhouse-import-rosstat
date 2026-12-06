@@ -47,3 +47,124 @@ INNER JOIN latest AS l
 		"updated_at":      "Время записи строки (Europe/Moscow)",
 	},
 }
+
+var vBondYield = util.View{
+	Name:   "v_bond_yield",
+	Tables: []string{bondYieldTable},
+	Select: `SELECT y.date, y.secid, y.isin, y.board, y.short_name, y.instrument_type, y.currency,
+       y.face_value, y.maturity_date, y.put_date, y.call_date, y.yield_date, y.yield_date_type,
+       y.clean_price, y.price_source, y.price_time, y.accrued_interest, y.dirty_price,
+       y.coupon_rate, y.current_yield, y.ytm, y.ytp, y.ytc, y.ytw,
+       y.yield_to_put_or_maturity, y.duration, y.modified_duration, y.cashflow_count,
+       y.bid, y.ask, y.spread_bp, y.trade_count, y.last_trade_time,
+       y.liquidity_status, y.risk_flags, y.risk_level, y.calculation_status, y.updated_at
+FROM bond_yield_daily AS y FINAL
+INNER JOIN (
+    SELECT secid, max(date) AS date
+    FROM bond_yield_daily FINAL
+    GROUP BY secid
+) AS l ON y.secid = l.secid AND y.date = l.date
+WHERE y.board IN ('TQCB', 'TQOB')`,
+	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому выпуску: " +
+		"цена и валюта из Transaq, полный график купонов/амортизации/оферт из MOEX bondization. " +
+		"YTM/YTP/YTC/YTW — эффективная годовая доходность ACT/365 в % годовых; выбранная " +
+		"yield_to_put_or_maturity — к ближайшей будущей put-оферте, иначе к погашению. " +
+		"НКД считается из текущего купонного периода MOEX в валюте выпуска, а не из нулевого " +
+		"Transaq accruedint. clean_price — % номинала, dirty_price и accrued_interest — валюта " +
+		"выпуска. calculation_status отделяет no_price/unknown_coupon/no_solution от ok; " +
+		"risk_flags — эвристики риска, не кредитный рейтинг. Аналитическая сортировка, не " +
+		"инвестиционная рекомендация.",
+	Columns: bondYieldColumnComments(),
+}
+
+var vCorporateFxBondYield = util.View{
+	Name:   "v_corporate_fx_bond_yield",
+	Tables: []string{vBondYield.Name},
+	Select: `SELECT date, secid, isin, board, short_name, instrument_type, currency,
+       face_value, maturity_date, put_date, call_date, yield_date, yield_date_type,
+       clean_price, price_source, price_time, accrued_interest, dirty_price,
+       coupon_rate, current_yield, ytm, ytp, ytc, ytw,
+       yield_to_put_or_maturity, duration, modified_duration, cashflow_count,
+       bid, ask, spread_bp, trade_count, last_trade_time,
+       liquidity_status, risk_flags, risk_level, calculation_status, updated_at
+FROM v_bond_yield
+WHERE board = 'TQCB' AND currency != 'RUB' AND instrument_type = 'corporate_bond'`,
+	Comment: "Валютные корпоративные облигации MOEX (TQCB, валюта номинала не RUB) с фактической " +
+		"доходностью на последнюю дату расчёта: купоны и амортизация из MOEX bondization, " +
+		"цена/bid-ask/валюта из Transaq. Доходность — в валюте выпуска, без пересчёта в рубли " +
+		"и без прогноза курса. Строки с calculation_status != 'ok' сохранены, чтобы видеть " +
+		"покрытие и причины (no_price, unknown_coupon); для рейтинга используйте " +
+		"v_corporate_fx_bond_top. Аналитическая сортировка, не инвестиционная рекомендация.",
+	Columns: bondYieldColumnComments(),
+}
+
+var vCorporateFxBondTop = util.View{
+	Name:   "v_corporate_fx_bond_top",
+	Tables: []string{vCorporateFxBondYield.Name},
+	Select: `SELECT * FROM (
+    SELECT *,
+           row_number() OVER (ORDER BY yield_to_put_or_maturity DESC, trade_count DESC, secid) AS rank
+    FROM v_corporate_fx_bond_yield
+    WHERE calculation_status = 'ok'
+      AND liquidity_status IN ('traded', 'quoted')
+      AND yield_to_put_or_maturity IS NOT NULL
+)
+ORDER BY rank`,
+	Comment: "Топ валютных корпоративных облигаций MOEX по фактической доходности к ближайшей " +
+		"put-оферте или погашению (yield_to_put_or_maturity): только строки с " +
+		"calculation_status='ok', ликвидностью traded/quoted и непустой доходностью. " +
+		"rank — row_number по убыванию доходности, при равенстве — по числу сделок. " +
+		"Это аналитическая сортировка, а не инвестиционная рекомендация: кредитный рейтинг " +
+		"здесь не импортируется, risk_flags — эвристики (высокая доходность, отсутствие bid, " +
+		"широкий спред, stale-цена), а не оценка кредитного риска.",
+	Columns: bondYieldTopColumnComments(),
+}
+
+func bondYieldColumnComments() map[string]string {
+	return map[string]string{
+		"date":                     "Дата расчёта (МСК)",
+		"secid":                    "Код выпуска MOEX (SECID)",
+		"isin":                     "ISIN выпуска",
+		"board":                    "Режим торгов MOEX: TQCB — корпоративные, TQOB — ОФЗ",
+		"short_name":               "Короткое имя выпуска",
+		"instrument_type":          "ofz_bond — ОФЗ; corporate_bond — корпоративный выпуск TQCB",
+		"currency":                 "Валюта номинала: приоритет у transaq_securities.currency/currencyid, иначе MOEX FACEUNIT",
+		"face_value":               "Номинал на дату расчёта, в валюте выпуска",
+		"maturity_date":            "Дата погашения из графика MOEX; NULL — бессрочный выпуск или нет строки maturity",
+		"put_date":                 "Ближайшая будущая put-оферта из графика MOEX; NULL — оферты нет",
+		"call_date":                "Ближайшая будущая call-оферта из графика MOEX; NULL — оферты нет",
+		"yield_date":               "Дата, к которой посчитана выбранная yield_to_put_or_maturity: put или погашение",
+		"yield_date_type":          "put — выбрана put-оферта; maturity — погашение",
+		"clean_price":              "Чистая цена, % номинала; NULL — нет сделки/котировки/свечи",
+		"price_source":             "Источник цены: transaq_trade — последняя сделка; transaq_quote — mid/bid/ask; transaq_candle — последний минутный close; пусто — no_price",
+		"price_time":               "Время источника цены (Europe/Moscow); NULL — цены нет",
+		"accrued_interest":         "НКД в валюте выпуска из текущего купонного периода MOEX; NULL — график не дал периода",
+		"dirty_price":              "Грязная цена в валюте выпуска: clean_price × face_value / 100 + accrued_interest",
+		"coupon_rate":              "Ставка текущего купона, аннуализированная по длине периода, % годовых от номинала",
+		"current_yield":            "Текущая доходность: аннуализированный текущий купон / чистая цена, % годовых",
+		"ytm":                      "Доходность к погашению, эффективная годовая ACT/365, % годовых; NULL — не посчитана",
+		"ytp":                      "Доходность к ближайшей put-оферте, % годовых; NULL — оферты нет или нет решения",
+		"ytc":                      "Доходность к ближайшей call-оферте, % годовых; NULL — оферты нет или нет решения",
+		"ytw":                      "Худшая из YTM/YTP/YTC, % годовых; NULL — ни одна не посчитана",
+		"yield_to_put_or_maturity": "Выбранная доходность: YTP при наличии put, иначе YTM, % годовых",
+		"duration":                 "Дюрация Маколея по потокам к погашению, лет; NULL — YTM не посчитана",
+		"modified_duration":        "Модифицированная дюрация = duration / (1 + ytm/100), лет",
+		"cashflow_count":           "Число будущих денежных потоков (купоны, амортизация, погашение) от даты расчёта",
+		"bid":                      "Лучший bid из transaq_quotes по уровням с buy > 0, % номинала; NULL — нет",
+		"ask":                      "Лучший ask из transaq_quotes по уровням с Sell > 0, % номинала; NULL — нет",
+		"spread_bp":                "Спред ask−bid к середине, б.п.; NULL — нет двусторонней котировки",
+		"trade_count":              "Число публичных сделок за дату расчёта (МСК) из transaq_trades",
+		"last_trade_time":          "Время последней сделки в окне 30 дней (Europe/Moscow); NULL — сделок не было",
+		"liquidity_status":         "traded — цена из сделки; quoted — из котировки; stale — только минутный close; none — цены нет",
+		"risk_flags":               "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, no_bid, no_trades, low_turnover, wide_spread, price_stale, put_within_90d, amortizing, yield_outlier, offer_price_assumed. Это не кредитный рейтинг",
+		"risk_level":               "high/medium/low по risk_flags; агрегированная эвристика, не оценка кредитоспособности",
+		"calculation_status":       "ok — доходность посчитана; no_price — нет цены; unknown_coupon — будущий купон без суммы; missing_schedule — нет графика; missing_accrued — нет НКД; no_solution — бисекция не нашла корень; unsupported_perpetual — бессрочный выпуск",
+		"updated_at":               "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",
+	}
+}
+
+func bondYieldTopColumnComments() map[string]string {
+	comments := bondYieldColumnComments()
+	comments["rank"] = "Место по убыванию yield_to_put_or_maturity, при равенстве — по trade_count; аналитическая сортировка, не рекомендация"
+	return comments
+}
