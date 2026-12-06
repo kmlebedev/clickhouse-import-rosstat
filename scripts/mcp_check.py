@@ -2044,13 +2044,17 @@ async def check(params, server_log):
             bond_cashflows = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n, uniqExact(secid) AS secids, "
                 "countIf(kind = 'coupon') AS coupons, "
+                "countIf(kind = 'maturity') AS maturities, "
                 "countIf(kind IN ('amortization', 'maturity')) AS principal, "
+                "countIf(kind IN ('put', 'call', 'offer')) AS offers, "
                 "min(date) AS first, max(date) AS last FROM v_bond_cashflow_calendar"}))
             bond_cashflows_rows = result_rows(bond_cashflows)
             bond_cashflows_n = bond_cashflows_rows[0].get("n") if bond_cashflows_rows else None
             bond_cashflows_secids = bond_cashflows_rows[0].get("secids") if bond_cashflows_rows else None
             bond_cashflows_coupons = bond_cashflows_rows[0].get("coupons") if bond_cashflows_rows else None
+            bond_cashflows_maturities = bond_cashflows_rows[0].get("maturities") if bond_cashflows_rows else None
             bond_cashflows_principal = bond_cashflows_rows[0].get("principal") if bond_cashflows_rows else None
+            bond_cashflows_offers = bond_cashflows_rows[0].get("offers") if bond_cashflows_rows else None
             bond_cashflows_first = bond_cashflows_rows[0].get("first") if bond_cashflows_rows else None
             bond_cashflows_last = bond_cashflows_rows[0].get("last") if bond_cashflows_rows else None
             if bond_cashflows_rows is None:
@@ -2058,15 +2062,17 @@ async def check(params, server_log):
                                          "make import STAT=moex_bond_cashflows")
             else:
                 bond_cashflows_detail = (f"строк: {bond_cashflows_n}, выпусков: {bond_cashflows_secids}, "
-                                         f"купонов: {bond_cashflows_coupons}, погашений/амортизации: "
-                                         f"{bond_cashflows_principal}, {bond_cashflows_first} … {bond_cashflows_last}")
+                                         f"купонов: {bond_cashflows_coupons}, погашений: {bond_cashflows_maturities}, "
+                                         f"погашений/амортизации: {bond_cashflows_principal}, оферт: "
+                                         f"{bond_cashflows_offers}, {bond_cashflows_first} … {bond_cashflows_last}")
                 if (bond_cashflows_n or 0) == 0 or (bond_cashflows_coupons or 0) == 0 \
-                        or (bond_cashflows_principal or 0) == 0:
+                        or (bond_cashflows_maturities or 0) == 0 or (bond_cashflows_offers or 0) == 0:
                     bond_cashflows_detail += " — прогнать make import STAT=moex_bond_cashflows"
-            failed += not expect("витрина v_bond_cashflow_calendar: купоны и погашения",
+            failed += not expect("витрина v_bond_cashflow_calendar: купоны, погашения и оферты",
                                  bool(bond_cashflows_rows) and (bond_cashflows_n or 0) > 0
                                  and (bond_cashflows_coupons or 0) > 0
-                                 and (bond_cashflows_principal or 0) > 0,
+                                 and (bond_cashflows_maturities or 0) > 0
+                                 and (bond_cashflows_offers or 0) > 0,
                                  bond_cashflows_detail)
             bond_catalog = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_series_catalog WHERE source = 'moex_bond_cashflows'"}))

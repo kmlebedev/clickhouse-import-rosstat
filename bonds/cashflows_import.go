@@ -83,7 +83,11 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	}
 	log.Infof("%s: active=%d, fetch=%d, cached=%d", moexBondCashflowsTable, len(securities), len(toFetch), len(securities)-len(toFetch))
 
-	rows, fetchErrs := fetchSchedules(ctx, toFetch, now)
+	rows, fetchErrs, noFuture := fetchSchedules(ctx, toFetch, now)
+	if len(fetchErrs) > 0 {
+		log.Warnf("%s: bondization errors: %d, first: %v", moexBondCashflowsTable, len(fetchErrs), fetchErrs[0])
+	}
+	log.Infof("%s: parsed rows=%d, no_future=%d, errors=%d", moexBondCashflowsTable, len(rows), noFuture, len(fetchErrs))
 	if len(rows) == 0 && len(toFetch) > 0 && len(fetchErrs) == len(toFetch) {
 		return 0, errors.Join(
 			fmt.Errorf("%s: no bondization loaded (%d requested)", moexBondCashflowsTable, len(toFetch)),
@@ -136,9 +140,11 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	if !created {
 		return count, fmt.Errorf("%s: view %s was not created", moexBondCashflowsTable, vBondCashflowCalendar.Name)
 	}
-	log.Infof("Imported %d rows of %s", count, moexBondCashflowsTable)
-	allErrs := append(boardErrs, fetchErrs...)
-	return count, errors.Join(allErrs...)
+	if len(boardErrs) > 0 {
+		log.Errorf("%s: imported %d rows with board errors: %v", moexBondCashflowsTable, count, errors.Join(boardErrs...))
+		return count, errors.Join(boardErrs...)
+	}
+	return count, nil
 }
 
 const readScheduleStatesQuery = `SELECT secid,
@@ -169,14 +175,15 @@ func readScheduleStates(ctx context.Context, conn driver.Conn) (map[string]sched
 }
 
 type bondizationResult struct {
-	sec  boardSecurity
-	rows []cashflowRow
-	err  error
+	sec      boardSecurity
+	rows     []cashflowRow
+	err      error
+	noFuture bool
 }
 
-func fetchSchedules(ctx context.Context, securities []boardSecurity, updatedAt time.Time) ([]cashflowRow, []error) {
+func fetchSchedules(ctx context.Context, securities []boardSecurity, updatedAt time.Time) ([]cashflowRow, []error, int) {
 	if len(securities) == 0 {
-		return nil, nil
+		return nil, nil, 0
 	}
 	jobs := make(chan boardSecurity)
 	results := make(chan bondizationResult)
@@ -192,7 +199,13 @@ func fetchSchedules(ctx context.Context, securities []boardSecurity, updatedAt t
 					continue
 				}
 				rows, err := parseBondization(sec, blocks, sec.IssueHash, updatedAt)
-				results <- bondizationResult{sec: sec, rows: rows, err: err}
+				if err == nil && len(rows) == 0 {
+					err = fmt.Errorf("empty bondization schedule")
+				}
+				results <- bondizationResult{
+					sec: sec, rows: rows, err: err,
+					noFuture: err == nil && !hasFutureCashflow(rows, updatedAt),
+				}
 			}
 		}()
 	}
@@ -213,15 +226,21 @@ func fetchSchedules(ctx context.Context, securities []boardSecurity, updatedAt t
 
 	var rows []cashflowRow
 	var errs []error
+	noFuture := 0
 	for result := range results {
 		if result.err != nil {
 			log.Warnf("%s: %s: %v", moexBondCashflowsTable, result.sec.SecID, result.err)
 			errs = append(errs, fmt.Errorf("%s: %w", result.sec.SecID, result.err))
 			continue
 		}
+		if result.noFuture {
+			noFuture++
+			log.Warnf("%s: %s: no future cashflows in bondization (maturity %s)",
+				moexBondCashflowsTable, result.sec.SecID, result.sec.Maturity.Format(dateLayout))
+		}
 		rows = append(rows, result.rows...)
 	}
-	return rows, errs
+	return rows, errs, noFuture
 }
 
 func fetchBondizationRetry(ctx context.Context, secid string) (map[string]issBlock, error) {

@@ -64,8 +64,11 @@ func TestBondCashflowView(t *testing.T) {
 	if !strings.Contains(vBondCashflowCalendar.Select, "FROM moex_bond_cashflows AS c FINAL") {
 		t.Fatalf("view reads not only the raw table:\n%s", vBondCashflowCalendar.Select)
 	}
-	if !strings.Contains(vBondCashflowCalendar.Select, "argMax(issue_hash, updated_at)") {
-		t.Fatalf("view does not hide stale schedule versions:\n%s", vBondCashflowCalendar.Select)
+	if !strings.Contains(vBondCashflowCalendar.Select, "max(updated_at) AS latest_updated_at") {
+		t.Fatalf("view does not hide stale schedule versions by updated_at:\n%s", vBondCashflowCalendar.Select)
+	}
+	if !strings.Contains(vBondCashflowCalendar.Select, "c.updated_at = l.latest_updated_at") {
+		t.Fatalf("view does not join the latest fetch:\n%s", vBondCashflowCalendar.Select)
 	}
 	if strings.Contains(vBondCashflowCalendar.Select, "FROM cbr_") || strings.Contains(vBondCashflowCalendar.Select, "FROM transaq_") {
 		t.Fatalf("view reads a raw source:\n%s", vBondCashflowCalendar.Select)

@@ -148,19 +148,19 @@
 | Issue | [#379](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/379) |
 | Статус | 🔶 In Review — PR1: `moex_bond_cashflows` и `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 |
 | Спека / план | [spec](superpowers/specs/2026-12-06-moex-bond-cashflows-design.md), [plan](superpowers/plans/2026-12-06-moex-bond-cashflows.md) |
-| Реализация | PR [#634](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/634); `bonds/`; `Imported 52609 rows`, 2 999 выпусков, 41 629 купонов, 9 307 погашений/амортизации, 1 673 оферты; повтор — `fetch=0`, `Imported 0 rows`; `make mcp-check` — блок bond OK, общий итог 3 чужих провала (EIA, fedstat) |
+| Реализация | PR [#634](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/634); `bonds/`; `Imported 52623 rows`, 3 000 выпусков, 41 643 купонов, 2 791 погашение, 6 516 амортизаций, 1 673 оферты; 80 выпусков без будущих дат (warn); повтор — `fetch=0`, `Imported 0 rows`; `make mcp-check` — блок bond OK, общий итог 3 чужих провала (EIA, fedstat) |
 
 **Цель.** Витрина `v_bond_cashflow_calendar` для прогноза денежного потока и ГО.
 
 **Состав:**
 
-- `sec_code`, `isin`, `date`, `kind` (`coupon`, `amortization`, `maturity`, `offer`), `amount`, `currency`, `source`, `updated_at`;
+- `secid`, `isin`, `date`, `kind` (`coupon`, `amortization`, `maturity`, `offer`), `amount`, `currency`, `source`, `updated_at`;
 - купоны, амортизация, погашение, оферты;
-- для ОФЗ и ВДО.
+- для ОФЗ и ВДО; бессрочные выпуски без `MATDATE` входят купонами и офертами.
 
 **Критерий приёмки:**
 
-- витрина собирается из `transaq_securities_info`; при отсутствии поля — из MOEX/эмитента с явным `source`;
+- витрина собирается из MOEX ISS `bondization` (Transaq `securities_info` не даёт полного графика; сверка — вручную/следующим шагом), `source='moex_iss_bondization'`;
 - покрытие целевых выпусков; сверка 3–5 платежей с MOEX/брокером;
 - `make mcp-check` зелёный; грант `kimi_reader`;
 - нет стратегии и рекомендаций.
@@ -383,7 +383,7 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.1` | 🔶 PR [#380](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/380), In Review |
 | `ofz-market/1.2` | ❌ |
 | `ofz-market/1.3` | ❌ |
-| `ofz-market/1.4` | 🔶 In Review: PR1 — `moex_bond_cashflows`, витрина `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 — 52 609 строк / 2 999 выпусков, повтор no-op |
+| `ofz-market/1.4` | 🔶 In Review: PR1 — `moex_bond_cashflows`, витрина `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 — 52 623 строки / 3 000 выпусков, 80 без будущих дат (warn), повтор no-op |
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
 | `ofz-market/1.6` | 🔶 In Review: дашборд `transaq-trades` собран кодом (5 панелей в 2 рядах), артефакт `dashboard/transaq-trades.json`; приёмка — этим PR |
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |

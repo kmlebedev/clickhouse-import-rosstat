@@ -170,6 +170,75 @@ func TestParseBondizationOffersKeepPriceAndNilAmount(t *testing.T) {
 	}
 }
 
+func TestParseBondizationFinalAmortizationIsMaturity(t *testing.T) {
+	sec := boardSecurity{
+		SecID:          "RU000A10EYN3",
+		Isin:           "RU000A10EYN3",
+		Board:          boardTQCB,
+		ShortName:      "тест",
+		InstrumentType: "corporate_bond",
+		Currency:       "USD",
+		FaceValue:      942.87,
+		Maturity:       date(2057, time.November, 25),
+	}
+	rows, err := parseBondization(sec, map[string]issBlock{
+		"coupons": {
+			Columns: []string{"COUPONDATE", "VALUE", "VALUE_RUB"},
+			Data:    [][]any{{"2026-12-25", 10.0, 833.78}},
+		},
+		"amortizations": {
+			Columns: []string{"AMORTDATE", "VALUE", "VALUE_RUB", "DATA_SOURCE"},
+			Data:    [][]any{{"2057-11-25", 942.87, 78618.0, "amortization"}},
+		},
+		"offers": {Columns: []string{"OFFERDATE", "PRICE", "OFFERTYPE"}},
+	}, "hash", date(2026, time.December, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for _, row := range rows {
+		if row.CashflowDate.Equal(date(2057, time.November, 25)) {
+			got = row.Kind
+		}
+	}
+	if got != "maturity" {
+		t.Fatalf("final amortization kind = %q, want maturity", got)
+	}
+}
+
+func TestParseBoardSecuritiesPerpetualWithoutMaturity(t *testing.T) {
+	block := issBlock{
+		Columns: []string{"SECID", "SHORTNAME", "MATDATE", "STATUS", "FACEUNIT", "SECTYPE", "BONDSUBTYPE", "FACEVALUE"},
+		Data: [][]any{
+			{"TCSPERP1", "TCS perp1", "0000-00-00", "A", "USD", "6", "Бессрочные", 1000.0},
+			{"NOMATURITY", "NO MATURITY", "0000-00-00", "A", "USD", "6", "", 1000.0},
+		},
+	}
+	got, err := parseBoardSecurities(block, boardTQCB, date(2026, time.December, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("securities = %d, want 1 perpetual: %+v", len(got), got)
+	}
+	if !got[0].Maturity.IsZero() || got[0].BondSubtype != "Бессрочные" {
+		t.Fatalf("perpetual parsed incorrectly: %+v", got[0])
+	}
+}
+
+func TestHasFutureCashflow(t *testing.T) {
+	rows := []cashflowRow{
+		{CashflowDate: date(2026, time.November, 30)},
+		{CashflowDate: date(2026, time.December, 31)},
+	}
+	if !hasFutureCashflow(rows, date(2026, time.December, 6)) {
+		t.Fatal("future cashflow not found")
+	}
+	if hasFutureCashflow(rows[:1], date(2026, time.December, 6)) {
+		t.Fatal("past-only schedule reported as future")
+	}
+}
+
 func TestIssueHashStableAndSensitive(t *testing.T) {
 	sec := boardSecurity{
 		SecID:          "RU000A1056U0",

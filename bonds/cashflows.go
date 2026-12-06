@@ -43,6 +43,7 @@ type boardSecurity struct {
 	Maturity       time.Time
 	CouponDetails  string
 	BondType       string
+	BondSubtype    string
 	OfferDate      time.Time
 	PutOptionDate  time.Time
 	CallOptionDate time.Time
@@ -111,8 +112,14 @@ func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boar
 			continue
 		}
 		maturity, ok := cellDate(row, idxOf(idx, "MATDATE"))
-		if !ok || maturity.IsZero() || maturity.Before(today) {
+		if ok && maturity.Before(today) {
 			continue
+		}
+		subtype := strings.TrimSpace(cellString(row, idxOf(idx, "BONDSUBTYPE")))
+		if !ok || maturity.IsZero() {
+			if !isPerpetualSubtype(subtype) {
+				continue
+			}
 		}
 		sectype := cellString(row, idxOf(idx, "SECTYPE"))
 		if board == boardTQCB && sectype == "3" {
@@ -140,6 +147,7 @@ func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boar
 			Maturity:       maturity,
 			CouponDetails:  strings.TrimSpace(cellString(row, idxOf(idx, "COUPON_DETAILS"))),
 			BondType:       strings.TrimSpace(cellString(row, idxOf(idx, "BONDTYPE"))),
+			BondSubtype:    subtype,
 			OfferDate:      cellDateOrZero(row, idxOf(idx, "OFFERDATE")),
 			PutOptionDate:  cellDateOrZero(row, idxOf(idx, "PUTOPTIONDATE")),
 			CallOptionDate: cellDateOrZero(row, idxOf(idx, "CALLOPTIONDATE")),
@@ -199,7 +207,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			continue
 		}
 		kind := "amortization"
-		if strings.EqualFold(cellString(row, idxOf(amortIdx, "DATA_SOURCE")), "maturity") {
+		if strings.EqualFold(cellString(row, idxOf(amortIdx, "DATA_SOURCE")), "maturity") ||
+			(!sec.Maturity.IsZero() && d.Equal(sec.Maturity)) {
 			kind = "maturity"
 		}
 		rows = append(rows, cashflowRow{
@@ -244,12 +253,26 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 func issueHash(sec boardSecurity) string {
 	parts := []string{
 		sec.SecID, sec.Isin, sec.Board, sec.Currency, fmt.Sprintf("%.10f", sec.FaceValue),
-		sec.Maturity.Format(dateLayout), sec.CouponDetails, sec.BondType, sec.Sectype,
+		sec.Maturity.Format(dateLayout), sec.CouponDetails, sec.BondType, sec.BondSubtype, sec.Sectype,
 		sec.OfferDate.Format(dateLayout), sec.PutOptionDate.Format(dateLayout),
 		sec.CallOptionDate.Format(dateLayout), sec.BuybackDate.Format(dateLayout),
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return hex.EncodeToString(sum[:])
+}
+
+func hasFutureCashflow(rows []cashflowRow, today time.Time) bool {
+	today = dateOnly(today)
+	for _, row := range rows {
+		if !row.CashflowDate.Before(today) {
+			return true
+		}
+	}
+	return false
+}
+
+func isPerpetualSubtype(subtype string) bool {
+	return strings.Contains(strings.ToLower(subtype), "бессроч")
 }
 
 func shouldFetchSchedule(existing map[string]scheduleState, sec boardSecurity, now time.Time, maxAge time.Duration) bool {

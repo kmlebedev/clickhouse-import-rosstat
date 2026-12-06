@@ -37,6 +37,7 @@
 - `dagu/bonds.yaml` (20:17 МСК).
 - `sql/mcp_kimi_reader.sql` — grant на витрину.
 - `docs/IMPORTERS.md`, `README.md`, `ARCHITECTURE.md` §6.1/§6.2/§6.3.
+- `scripts/mcp_check.py` — блок `v_bond_cashflow_calendar` (купоны, maturity/amortization, оферты, каталог, закрытая сырая таблица).
 - `make all`, `make docs-check`, `dagu validate dagu/bonds.yaml`.
 
 ## Task 7: живая приёмка

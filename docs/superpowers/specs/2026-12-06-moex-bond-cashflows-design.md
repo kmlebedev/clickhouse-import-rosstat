@@ -1,6 +1,6 @@
 # Календарь купонов и амортизации MOEX: design
 
-**Дата:** 2026-12-06. **Пункт:** [`ofz-market/1.4`](../ROADMAP_OFZ_MARKET.md), issue [#379](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/379). **Роль:** `role:go`.
+**Дата:** 2026-12-06. **Пункт:** [`ofz-market/1.4`](../../ROADMAP_OFZ_MARKET.md), issue [#379](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/379). **Роль:** `role:go`.
 **Ветка:** `feat/ofz-market-1.4`. **Worktree:** `.worktrees/ofz-market-1.4`.
 
 ## 1. Проблема и место в роадмапе
@@ -22,17 +22,17 @@ MOEX ISS:
 ### 2.1. Отбор
 
 - `STATUS = 'A'`;
-- `MATDATE` парсится и не раньше даты расчёта;
+- `MATDATE` парсится и не раньше даты расчёта; при `MATDATE=0000-00-00` бумага включается только если `BONDSUBTYPE` содержит «Бессроч»;
 - TQCB: `SECTYPE != '3'` (суверенный/внешний долг); TQOB: все;
 - валюта нормализуется: `FACEUNIT=SUR` → `RUB`, остальные как есть.
 
 ### 2.2. Кэш и инкремент
 
-График выпуска меняется редко. У каждой строки есть `issue_hash` (sha256 от `secid`, `isin`, `faceunit`, `facevalue`, `matdate`, `coupon_details`, `next_coupon`, `offer_date`, `put_option_date`, `call_option_date`, `sectype`). Перед загрузкой импортёр читает по `moex_bond_cashflows FINAL`:
+График выпуска меняется редко. У каждой строки есть `issue_hash` (sha256 от `secid`, `isin`, `board`, `currency`, `face_value`, `matdate`, `coupon_details`, `bond_type`, `bond_subtype`, `sectype`, `offer_date`, `put_option_date`, `call_option_date`, `buyback_date`). Перед загрузкой импортёр читает по `moex_bond_cashflows FINAL`:
 
-- `max(updated_at)` и `any(issue_hash)` по `secid`;
+- `argMax(issue_hash, updated_at)` и `max(updated_at)` по `secid`;
 - если hash совпал и `updated_at` моложе 7 дней — график не перечитывается;
-- иначе — полный `bondization` по этой бумаге.
+- иначе — полный `bondization` по этой бумаге. Если график вернулся пустым или без будущих дат — warn и счётчик `no_future`; пустой график для бумаги с погашением — ошибка этой бумаги, а не тихий успех.
 
 Первый прогон — полный обход активной вселенной. Ошибка одной бумаги — `log.Warnf` и продолжение; если ни одна бумага не загружена — ошибка до батча. Конкурентность 4–8, повтор на 429/5xx с backoff.
 
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS moex_bond_cashflows (
     face_value Float64,
     kind LowCardinality(String),          -- coupon | amortization | maturity | put | call | offer
     cashflow_date Date,
+    period_start Nullable(Date),          -- начало купонного периода
     amount Nullable(Float64),             -- в валюте выпуска
     amount_rub Nullable(Float64),         -- как отдал MOEX
     price Nullable(Float64),              -- цена оферты, % номинала
@@ -76,15 +77,27 @@ ORDER BY (secid, kind, cashflow_date, offer_type)
 `v_bond_cashflow_calendar`:
 
 ```sql
-SELECT secid, isin, board, short_name, instrument_type, currency,
-       kind, cashflow_date AS date, amount, amount_rub, price, offer_type,
-       source, updated_at
-FROM moex_bond_cashflows FINAL
+WITH latest AS (
+    SELECT secid,
+           argMax(issue_hash, updated_at) AS issue_hash,
+           max(updated_at) AS latest_updated_at
+    FROM moex_bond_cashflows FINAL
+    GROUP BY secid
+)
+SELECT c.secid, c.isin, c.board, c.short_name, c.instrument_type, c.currency,
+       c.kind, c.cashflow_date AS date, c.amount, c.amount_rub, c.price, c.offer_type,
+       c.source, c.updated_at
+FROM moex_bond_cashflows AS c FINAL
+INNER JOIN latest AS l
+    ON c.secid = l.secid
+   AND c.issue_hash = l.issue_hash
+   AND c.updated_at = l.latest_updated_at
 ```
 
-Витрина фильтрует только последнюю версию графика: `argMax(issue_hash, updated_at)`
-по `secid`, иначе старые строки изменённого графика остались бы видны после
-`ReplacingMergeTree` (он заменяет совпавшие ключи, но не удаляет исчезнувшие даты).
+Витрина фильтрует только последнюю загрузку графика: `max(updated_at)` и
+`argMax(issue_hash, updated_at)` по `secid`. Одного хеша недостаточно: если
+расписание изменилось, а метаданные выпуска — нет, `issue_hash` совпадёт, и
+исчезнувшие даты остались бы видны после `ReplacingMergeTree`.
 Комментарии таблицы и колонок — в `bonds/views.go`; `GRANT SELECT` — `sql/mcp_kimi_reader.sql`. Сырая `moex_bond_cashflows` агенту не выдаётся.
 
 Каталог `series_catalog`:

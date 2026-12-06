@@ -6,7 +6,9 @@ var vBondCashflowCalendar = util.View{
 	Name:   "v_bond_cashflow_calendar",
 	Tables: []string{moexBondCashflowsTable},
 	Select: `WITH latest AS (
-    SELECT secid, argMax(issue_hash, updated_at) AS issue_hash
+    SELECT secid,
+           argMax(issue_hash, updated_at) AS issue_hash,
+           max(updated_at) AS latest_updated_at
     FROM moex_bond_cashflows FINAL
     GROUP BY secid
 )
@@ -14,7 +16,10 @@ SELECT c.secid, c.isin, c.board, c.short_name, c.sec_name, c.instrument_type, c.
        c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
        c.price, c.offer_type, c.issue_hash, c.source, c.updated_at
 FROM moex_bond_cashflows AS c FINAL
-INNER JOIN latest AS l ON c.secid = l.secid AND c.issue_hash = l.issue_hash`,
+INNER JOIN latest AS l
+    ON c.secid = l.secid
+   AND c.issue_hash = l.issue_hash
+   AND c.updated_at = l.latest_updated_at`,
 	Comment: "Календарь денежных потоков облигаций MOEX: купоны, амортизация, погашение и оферты " +
 		"по каждому выпуску TQCB/TQOB. Источник — официальный MOEX ISS bondization; Transaq " +
 		"securities_info не содержит полного графика. amount и amount_rub — в валюте выпуска и " +
@@ -34,7 +39,7 @@ INNER JOIN latest AS l ON c.secid = l.secid AND c.issue_hash = l.issue_hash`,
 		"date":            "Дата денежного потока или оферты",
 		"period_start":    "Начало купонного периода для kind='coupon'; NULL для остальных событий",
 		"amount":          "Сумма купона/амортизации/погашения в валюте выпуска; NULL — сумма не опубликована",
-		"amount_rub":      "Рублёвая оценка MOEX на дату платежа; NULL — нет оценки, не ноль",
+		"amount_rub":      "Рублёвая оценка MOEX: для прошедших выплат — по курсу на дату платежа, для будущих — по курсу на дату снимка; NULL — нет оценки, не ноль; это не прогноз курса",
 		"price":           "Цена оферты в % номинала; NULL — цена не опубликована",
 		"offer_type":      "Текст типа оферты MOEX (например, «Оферта», «Оферта (состоялось)»)",
 		"issue_hash":      "Отпечаток метаданных выпуска, по которому решается, нужен ли повторный bondization",
