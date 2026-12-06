@@ -92,7 +92,7 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | — |
-| Статус | 🔶 In Progress — research 2026-12-07: phase-1 GO (MOEX/Transaq + ACRA), полные финансы/события — NO-GO; Q&A: определение ВДО |
+| Статус | 🔶 In Review — PR [#638](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/638) (research); phase-1 GO (MOEX/Transaq + ACRA), полные финансы/события — NO-GO; Q&A: определение ВДО |
 | Issue | [#377](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/377) |
 | Роль | `role:research` (handoff phase 1 — `role:go`) |
 | Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) |
