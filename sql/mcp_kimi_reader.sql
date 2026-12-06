@@ -126,6 +126,10 @@ GRANT SELECT ON default.v_bond_cashflow_calendar TO kimi_reader;
 GRANT SELECT ON default.v_bond_yield TO kimi_reader;
 GRANT SELECT ON default.v_corporate_fx_bond_yield TO kimi_reader;
 GRANT SELECT ON default.v_corporate_fx_bond_top TO kimi_reader;
+-- Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue #378):
+-- bid/ask/спред из стакана Transaq, оборот и сделки из ленты. Сырая
+-- bond_liquidity_daily и transaq_* агенту не выданы.
+GRANT SELECT ON default.v_bond_liquidity TO kimi_reader;
 -- Макропруденциальные требования (пункт key-rate/phase-2-ccyb, #115): АЦН-индикаторы,
 -- матрицы надбавок и МПЛ. Сырые cbr_ccyb_indicators/cbr_risk_weight_addons/cbr_mpl
 -- агенту не выданы — только витрины.
