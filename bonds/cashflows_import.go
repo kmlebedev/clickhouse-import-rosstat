@@ -25,6 +25,7 @@ const moexBondCashflowsDdl = `CREATE TABLE IF NOT EXISTS %s (
     secid LowCardinality(String),
     isin String,
     board LowCardinality(String),
+    list_level LowCardinality(String),
     short_name String,
     sec_name String,
     instrument_type LowCardinality(String),
@@ -47,8 +48,13 @@ ORDER BY (secid, kind, cashflow_date, offer_type)`
 // moexBondCashflowsMigrateCouponType догоняет таблицу, созданную до
 // ofz-market/1.11: ADD COLUMN IF NOT EXISTS идемпотентен, AFTER currency держит
 // порядок колонок как в DDL — от него зависит порядок Append. Старые строки
-// получают ” и перезаписываются при следующем запросе графика (версия парсера 4).
+// получают ” и перезаписываются при следующем запросе графика (версия парсера 5).
 const moexBondCashflowsMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String) DEFAULT '' AFTER currency`
+
+// moexBondCashflowsMigrateListLevel догоняет таблицу, созданную до
+// ofz-market/1.2 phase 1: AFTER board держит порядок колонок как в DDL — от него
+// зависит порядок Append; пустой уровень перезаписывается при следующем прогоне.
+const moexBondCashflowsMigrateListLevel = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS list_level LowCardinality(String) DEFAULT '' AFTER board`
 
 type moexBondCashflows struct{}
 
@@ -60,6 +66,9 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	}
 	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateCouponType, moexBondCashflowsTable)); err != nil {
 		return 0, fmt.Errorf("%s: add coupon_type: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateListLevel, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add list_level: %w", moexBondCashflowsTable, err)
 	}
 	now := time.Now().In(moscowLocation)
 	today := dateOnly(now)
@@ -114,6 +123,7 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 				row.SecID,
 				row.Isin,
 				row.Board,
+				row.ListLevel,
 				row.ShortName,
 				row.SecName,
 				row.InstrumentType,

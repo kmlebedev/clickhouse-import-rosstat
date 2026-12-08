@@ -1,0 +1,72 @@
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "type": "row",
+        "title": "Эмитент А",
+        "url": "/ratings/issuers/1/",
+        "info": {
+          "ratePerson": {"type": "ratePerson", "value": {"title": "Эмитент А", "id": "1", "url": "/ratings/issuers/1/"}},
+          "rate": {
+            "type": "rate",
+            "value": {
+              "title": "BBB(RU)",
+              "rating_scale": "Национальная рейтинговая шкала",
+              "action_name": "Присвоен",
+              "action_type": "AF",
+              "is_withdrawn": false
+            }
+          },
+          "sector": {"type": "sector", "value": {"title": "Транспорт", "id": "transport"}},
+          "pressRelease": {"type": "pressRelease", "value": {"timestamp": 1796721030, "url": "/press-releases/1/", "id": "1"}},
+          "emission": {"type": "emission", "value": {"title": "Облигации, Эмитент А", "isin": "RU000TEST01", "id": "1", "url": "/ratings/emissions/1/"}}
+        }
+      },
+      {
+        "type": "row",
+        "title": "Эмитент Б",
+        "url": "/ratings/issuers/2/",
+        "info": {
+          "ratePerson": {"type": "ratePerson", "value": {"title": "Эмитент Б", "id": "2", "url": "/ratings/issuers/2/"}},
+          "rate": {
+            "type": "rate",
+            "value": {
+              "title": "BB-(RU)",
+              "rating_scale": "Национальная рейтинговая шкала",
+              "action_name": "Отозван",
+              "action_type": "WD",
+              "is_withdrawn": true
+            }
+          },
+          "sector": {"type": "sector", "value": {"title": "Строительство", "id": "construction"}},
+          "pressRelease": {"type": "pressRelease", "value": {"timestamp": 1796721030, "url": "/press-releases/2/", "id": "2"}},
+          "emission": {"type": "emission", "value": {"title": "Облигации, Эмитент Б", "isin": "RU000TEST02", "id": "2", "url": "/ratings/emissions/2/"}}
+        }
+      },
+      {
+        "type": "row",
+        "title": "Эмитент В",
+        "url": "/ratings/issuers/3/",
+        "info": {
+          "ratePerson": {"type": "ratePerson", "value": {"title": "Эмитент В", "id": "3", "url": "/ratings/issuers/3/"}},
+          "rate": {
+            "type": "rate",
+            "value": {
+              "title": "A(RU)",
+              "rating_scale": "Национальная рейтинговая шкала",
+              "action_name": "Подтвержден",
+              "action_type": "AF",
+              "is_withdrawn": false
+            }
+          },
+          "sector": {"type": "sector", "value": {"title": "Энергетика", "id": "energy"}},
+          "pressRelease": {"type": "pressRelease", "value": {"timestamp": 1796721030, "url": "/press-releases/3/", "id": "3"}},
+          "emission": {"type": "emission", "value": {"title": "Рейтинг эмитента без выпуска", "isin": "", "id": "3", "url": "/ratings/emissions/3/"}}
+        }
+      }
+    ],
+    "total": 5,
+    "count_pages": 2
+  }
+}

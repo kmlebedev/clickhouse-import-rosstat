@@ -19,6 +19,7 @@ func TestMoexBondCashflowsDDL(t *testing.T) {
 		"CREATE TABLE IF NOT EXISTS %s",
 		"secid LowCardinality(String)",
 		"kind LowCardinality(String)",
+		"board LowCardinality(String),\n    list_level LowCardinality(String),",
 		"cashflow_date Date",
 		"period_start Nullable(Date)",
 		"amount Nullable(Float64)",
@@ -71,6 +72,9 @@ func TestBondCashflowView(t *testing.T) {
 	}
 	if !strings.Contains(vBondCashflowCalendar.Select, "c.updated_at = l.latest_updated_at") {
 		t.Fatalf("view does not join the latest fetch:\n%s", vBondCashflowCalendar.Select)
+	}
+	if !strings.Contains(vBondCashflowCalendar.Select, "c.list_level") {
+		t.Fatalf("view does not expose list_level:\n%s", vBondCashflowCalendar.Select)
 	}
 	if strings.Contains(vBondCashflowCalendar.Select, "FROM cbr_") || strings.Contains(vBondCashflowCalendar.Select, "FROM transaq_") {
 		t.Fatalf("view reads a raw source:\n%s", vBondCashflowCalendar.Select)

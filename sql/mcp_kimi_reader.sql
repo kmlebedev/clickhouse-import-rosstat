@@ -130,6 +130,10 @@ GRANT SELECT ON default.v_corporate_fx_bond_top TO kimi_reader;
 -- bid/ask/спред из стакана Transaq, оборот и сделки из ленты. Сырая
 -- bond_liquidity_daily и transaq_* агенту не выданы.
 GRANT SELECT ON default.v_bond_liquidity TO kimi_reader;
+-- Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue #377):
+-- минимальный набор полей с атрибуцией; сырая acra_ratings агенту не выдана.
+GRANT SELECT ON default.v_acra_ratings TO kimi_reader;
+GRANT SELECT ON default.v_vdo_issuer TO kimi_reader;
 -- Макропруденциальные требования (пункт key-rate/phase-2-ccyb, #115): АЦН-индикаторы,
 -- матрицы надбавок и МПЛ. Сырые cbr_ccyb_indicators/cbr_risk_weight_addons/cbr_mpl
 -- агенту не выданы — только витрины.

@@ -24,7 +24,8 @@ const (
 	// "3": bondization запрашивается с limit=unlimited — без него ISS отдаёт
 	// не больше 20 строк на блок и обрезает хвост купонов/амортизаций.
 	// "4": в строки пишется coupon_type.
-	cashflowParserVersion = "4"
+	// "5": в строки пишется list_level (LISTLEVEL снимка доски).
+	cashflowParserVersion = "5"
 
 	couponTypeFixed    = "fixed"
 	couponTypeFloating = "floating"
@@ -43,6 +44,7 @@ type boardSecurity struct {
 	SecID          string
 	Isin           string
 	Board          string
+	ListLevel      string
 	ShortName      string
 	SecName        string
 	InstrumentType string
@@ -71,6 +73,7 @@ type cashflowRow struct {
 	SecID          string
 	Isin           string
 	Board          string
+	ListLevel      string
 	ShortName      string
 	SecName        string
 	InstrumentType string
@@ -174,6 +177,7 @@ func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boar
 			SecID:          secid,
 			Isin:           strings.TrimSpace(cellString(row, idxOf(idx, "ISIN"))),
 			Board:          board,
+			ListLevel:      strings.TrimSpace(cellString(row, idxOf(idx, "LISTLEVEL"))),
 			ShortName:      strings.TrimSpace(cellString(row, idxOf(idx, "SHORTNAME"))),
 			SecName:        strings.TrimSpace(cellString(row, idxOf(idx, "SECNAME"))),
 			InstrumentType: instrumentType,
@@ -224,7 +228,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			continue
 		}
 		rows = append(rows, cashflowRow{
-			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
+			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 			CouponType: sec.CouponType,
 			FaceValue:  sec.FaceValue, Kind: "coupon", CashflowDate: d,
@@ -252,7 +256,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			kind = "maturity"
 		}
 		rows = append(rows, cashflowRow{
-			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
+			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 			CouponType: sec.CouponType,
 			FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
@@ -287,7 +291,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 				kind = "call"
 			}
 			rows = append(rows, cashflowRow{
-				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ShortName: sec.ShortName,
+				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 				SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 				CouponType: sec.CouponType,
 				FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
@@ -306,7 +310,7 @@ func issueHash(sec boardSecurity) string {
 func issueHashWithVersion(version string, sec boardSecurity) string {
 	parts := []string{
 		version,
-		sec.SecID, sec.Isin, sec.Board, sec.Currency, fmt.Sprintf("%.10f", sec.FaceValue),
+		sec.SecID, sec.Isin, sec.Board, sec.ListLevel, sec.Currency, fmt.Sprintf("%.10f", sec.FaceValue),
 		sec.Maturity.Format(dateLayout), sec.CouponDetails, sec.BondType, sec.BondSubtype, sec.Sectype,
 		sec.OfferDate.Format(dateLayout), sec.PutOptionDate.Format(dateLayout),
 		sec.CallOptionDate.Format(dateLayout), sec.BuybackDate.Format(dateLayout),

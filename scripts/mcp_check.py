@@ -2215,6 +2215,62 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_liquidity_denied
                                  else raw_bond_liquidity[:200])
 
+            # Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue
+            # #377): витрины читаются; v_vdo_issuer непуста и содержит proxy;
+            # v_acra_ratings может быть пуста — WAF ACRA из dev-сети, это не сбой
+            # (staging/owner-assisted), поэтому проверяется чтение и статусы.
+            acra = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(isin) AS isins, "
+                "countIf(rating_status = 'active') AS active, "
+                "countIf(rating_status = 'withdrawn') AS withdrawn FROM v_acra_ratings"}))
+            acra_rows = result_rows(acra)
+            acra_n = acra_rows[0].get("n") if acra_rows else None
+            acra_isins = acra_rows[0].get("isins") if acra_rows else None
+            acra_active = acra_rows[0].get("active") if acra_rows else None
+            acra_withdrawn = acra_rows[0].get("withdrawn") if acra_rows else None
+            if acra_rows is None:
+                acra_detail = (f"витрина не читается: {acra[:200]} — прогнать "
+                               "make import STAT=acra_ratings")
+            elif (acra_n or 0) == 0:
+                acra_detail = ("0 строк — WAF ACRA из dev-сети (403), staging/owner-assisted; "
+                               "витрина читается")
+            else:
+                acra_detail = (f"строк: {acra_n}, ISIN: {acra_isins}, active: {acra_active}, "
+                               f"withdrawn: {acra_withdrawn}")
+            failed += not expect("витрина v_acra_ratings читается", acra_rows is not None, acra_detail)
+            vdo = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(secid) AS secids, "
+                "countIf(vdo_candidate = 1) AS candidates, "
+                "countIf(rating_status = 'missing') AS missing, "
+                "countIf(rating_status = 'active') AS active, "
+                "countIf(rating_status = 'withdrawn') AS withdrawn FROM v_vdo_issuer"}))
+            vdo_rows = result_rows(vdo)
+            vdo_n = vdo_rows[0].get("n") if vdo_rows else None
+            vdo_secids = vdo_rows[0].get("secids") if vdo_rows else None
+            vdo_candidates = vdo_rows[0].get("candidates") if vdo_rows else None
+            vdo_missing = vdo_rows[0].get("missing") if vdo_rows else None
+            vdo_active = vdo_rows[0].get("active") if vdo_rows else None
+            vdo_withdrawn = vdo_rows[0].get("withdrawn") if vdo_rows else None
+            if vdo_rows is None:
+                vdo_detail = (f"витрина не читается: {vdo[:200]} — прогнать "
+                              "make import STAT=acra_ratings (после bonds)")
+            else:
+                vdo_detail = (f"строк: {vdo_n}, выпусков: {vdo_secids}, кандидатов: {vdo_candidates}, "
+                              f"missing: {vdo_missing}, active: {vdo_active}, withdrawn: {vdo_withdrawn}")
+                if (vdo_n or 0) == 0:
+                    vdo_detail += " — прогнать make import STAT=acra_ratings"
+                elif (vdo_candidates or 0) == 0:
+                    vdo_detail += " — list_level пуст: прогнать make import STAT=moex_bond_cashflows"
+            failed += not expect("витрина v_vdo_issuer: выпуски и proxy-кандидаты",
+                                 bool(vdo_rows) and (vdo_n or 0) > 0 and (vdo_candidates or 0) > 0,
+                                 vdo_detail)
+            raw_acra = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM acra_ratings"}))
+            raw_acra_denied = "ACCESS_DENIED" in raw_acra or "Not enough privileges" in raw_acra
+            failed += not expect("сырая acra_ratings закрыта", raw_acra_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_acra_denied
+                                 else raw_acra[:200])
+
             for table, label in (("minfin_ofz_auction", "аукционы ОФЗ"),
                                  ("minfin_debt_stock", "запас внутреннего/внешнего долга и ОФЗ"),
                                  ("minfin_debt_service", "обслуживание и факт заимствований")):
