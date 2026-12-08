@@ -92,10 +92,10 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | — |
-| Статус | ⏳ In Progress — phase 1 (`acra_ratings` + `v_vdo_issuer`), ветка `feat/ofz-market-1.2-acra`; research PR [#638](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/638) merged; Q&A: определение ВДО |
+| Статус | ⏳ In Progress — phase 1 (`acra_ratings` + `v_vdo_issuer`) merged в PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639); phase 2 — research альтернативных агентств (этот PR); Q&A: определение ВДО |
 | Issue | [#377](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/377) |
-| Роль | `role:go` (phase 1; research завершён) |
-| Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) |
+| Роль | `role:go` (phase 2 — импортёр `nra_ratings`; research 2026-12-08) |
+| Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) · [2026-12-08-rating-agencies-alternatives.md](research/2026-12-08-rating-agencies-alternatives.md) |
 | Spec / Plan | [2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md](superpowers/specs/2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md) · [план](superpowers/plans/2026-12-08-ofz-market-1.2-acra-vdo-issuer.md) |
 
 **Цель.** Собрать вселенную коротких по дюрации ВДО и данные эмитентов для внешнего комплаенс-контура.
@@ -119,6 +119,8 @@
 **Не делать:** не подменять отсутствующий рейтинг оценкой модели; `NULL` — явный статус.
 
 **Research 2026-12-07.** Phase 1 — GO: MOEX/Transaq уже дают вселенную/график/ликвидность, ACRA — структурированный JSON (1 680 ISIN, 916 активных, 525 активных корпоративных; 49/50 выборочных ISIN совпали). Полный критерий приёмки в одном Go-пункте — NO-GO: Expert RA/NRA/NKR не дали bulk-фида, e-disclosure — semi-automatic капча и 3 эмитента, ФНС — сессия/токен, news_watch — история вперёд без таксономии. Точное определение ВДО (`LISTLEVEL=3` = 1 951 бумага; ACRA ≤BB+ = 12, ≤BBB− = 61) — Q&A владельцу; `v_vdo_issuer` phase 1 должна отдавать `rating`/`rating_status`/`vdo_candidate`/`vdo_rule`, не выдавая proxy за точную вселенную.
+
+**Research phase 2 (2026-12-08).** ACRA остаётся primary: её WAF 403 из dev — сетевой блокер (403 и на HTML, и на AJAX), решается staging/экспортом/контактом, а не заменой источника. **NRA — GO как supplementary primary:** бесплатный XLSX без WAF — 1 031 действие за 2019-12-26 … 2026-12-08, 260 эмитентов с ИНН, 117 активных кредитных рейтингов, 45 активных high-yield (16 нефинансовых), issue-level 36 ISIN (29 активных, только `A+`/`AA`), 26 из 35 ISIN найдены в `v_vdo_issuer` (9 кандидатов). Handoff — импортёр `nra_ratings` (2–3 person-days) + слияние в `v_vdo_issuer` с приоритетом ACRA > NRA; высокая доля HY требует матчинга на уровне эмитента (ИНН/имя). **Expert RA — NO-GO для ВДО:** 184 инструмента, `ruAAA` 115, `ruBBB+` 2, экспорт платный, terms «только ознакомительно». **Smart-Lab — cross-check only:** 1 534 ISIN, рейтинги до `D`, но агентство не указано и provenance не подтверждён. **NKR/RusRating/AK&M/Cbonds — NO-GO.** Лицензия NRA (OCR соглашения) разрешает цитирование/репост с атрибуцией, но коммерческое использование — с разрешения; юридическая проверка до прод-включения. [Полный разбор](research/2026-12-08-rating-agencies-alternatives.md).
 
 ### `ofz-market/1.3` — Микроструктура рынка ОФЗ/ВДО
 
@@ -411,7 +413,7 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | Пункт | Статус |
 |---|---|
 | `ofz-market/1.1` | 🔶 PR [#380](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/380), In Review |
-| `ofz-market/1.2` | ⏳ |
+| `ofz-market/1.2` | ⏳ phase 1 merged (PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639)); phase 2 — research альтернативных агентств (этот PR), следующий шаг — импортёр `nra_ratings` |
 | `ofz-market/1.3` | ❌ |
 | `ofz-market/1.4` | 🔶 In Review: PR1 — `moex_bond_cashflows`, витрина `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 — 52 623 строки / 3 000 выпусков, 80 без будущих дат (warn), повтор no-op |
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
