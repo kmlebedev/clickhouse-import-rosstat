@@ -57,6 +57,9 @@ func TestParseBoardSecurities(t *testing.T) {
 	if gas.Currency != "USD" || gas.FaceValue != 1000 || gas.InstrumentType != "corporate_bond" {
 		t.Fatalf("BYM000001818 = %+v", gas)
 	}
+	if gas.ListLevel != "3" {
+		t.Fatalf("BYM000001818 list_level = %q, want 3", gas.ListLevel)
+	}
 	if got := gas.Maturity.Format("2006-01-02"); got != "2027-06-29" {
 		t.Fatalf("maturity = %s, want 2027-06-29", got)
 	}
@@ -307,6 +310,12 @@ func TestIssueHashStableAndSensitive(t *testing.T) {
 	}
 	if second := issueHash(sec); second != first {
 		t.Fatalf("issueHash changed: %q != %q", first, second)
+	}
+	sec.ListLevel = "3"
+	withLevel := issueHash(sec)
+	sec.ListLevel = "2"
+	if issueHash(sec) == withLevel {
+		t.Fatal("issueHash ignored list level change")
 	}
 	sec.FaceValue = 1001
 	if changed := issueHash(sec); changed == first {

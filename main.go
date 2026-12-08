@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ClickHouse/clickhouse-go/v2"
+	_ "github.com/kmlebedev/clickhouse-import-rosstat/acra"
 	"github.com/kmlebedev/clickhouse-import-rosstat/archive"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/bank"
 	_ "github.com/kmlebedev/clickhouse-import-rosstat/bea"

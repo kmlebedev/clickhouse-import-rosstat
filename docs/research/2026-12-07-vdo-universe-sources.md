@@ -130,6 +130,8 @@
 
 ## 8. Handoff для Go (Phase 1)
 
+**Статус 2026-12-08:** phase 1 реализуется в ветке `feat/ofz-market-1.2-acra`; спека — [2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md](../superpowers/specs/2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md), план — [2026-12-08-ofz-market-1.2-acra-vdo-issuer.md](../superpowers/plans/2026-12-08-ofz-market-1.2-acra-vdo-issuer.md). Из dev-сети ACRA отдаёт WAF 403, поэтому живой импорт рейтингов — staging/owner-assisted; витрина при пустой `acra_ratings` показывает `rating_status='missing'`.
+
 ### 8.1 `acra_ratings`
 
 - Транспорт: `POST https://www.acra-ratings.ru/local/ajax/get_rate_emission.php`, JSON, `count=100`, страницы до `total`; `util.HttpClient`/`util.GetJSON` не подходят для POST JSON — нужен `util.HttpClient` с телом и проверкой статуса; тело запроса — константа.

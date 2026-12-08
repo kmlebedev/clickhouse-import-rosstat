@@ -1,0 +1,51 @@
+{
+  "success": true,
+  "data": {
+    "items": [
+      {
+        "type": "row",
+        "title": "Эмитент А",
+        "url": "/ratings/issuers/1/",
+        "info": {
+          "ratePerson": {"type": "ratePerson", "value": {"title": "Эмитент А", "id": "1", "url": "/ratings/issuers/1/"}},
+          "rate": {
+            "type": "rate",
+            "value": {
+              "title": "BBB+(RU)",
+              "rating_scale": "Национальная рейтинговая шкала",
+              "action_name": "Присвоен",
+              "action_type": "AF",
+              "is_withdrawn": false
+            }
+          },
+          "sector": {"type": "sector", "value": {"title": "Транспорт", "id": "transport"}},
+          "pressRelease": {"type": "pressRelease", "value": {"timestamp": 1796721030, "url": "/press-releases/1/", "id": "1"}},
+          "emission": {"type": "emission", "value": {"title": "Облигации, Эмитент А", "isin": "RU000TEST01", "id": "1", "url": "/ratings/emissions/1/"}}
+        }
+      },
+      {
+        "type": "row",
+        "title": "Эмитент Г",
+        "url": "/ratings/issuers/4/",
+        "info": {
+          "ratePerson": {"type": "ratePerson", "value": {"title": "Эмитент Г", "id": "4", "url": "/ratings/issuers/4/"}},
+          "rate": {
+            "type": "rate",
+            "value": {
+              "title": "A-(RU)",
+              "rating_scale": "Национальная рейтинговая шкала",
+              "action_name": "Подтвержден",
+              "action_type": "AF",
+              "is_withdrawn": false
+            }
+          },
+          "sector": {"type": "sector", "value": {"title": "Металлургия", "id": "metals"}},
+          "pressRelease": {"type": "pressRelease", "value": {"timestamp": 1796721031, "url": "/press-releases/4/", "id": "4"}},
+          "emission": {"type": "emission", "value": {"title": "Облигации, Эмитент Г", "isin": "RU000TEST03", "id": "4", "url": "/ratings/emissions/4/"}}
+        }
+      }
+    ],
+    "total": 5,
+    "count_pages": 2
+  }
+}

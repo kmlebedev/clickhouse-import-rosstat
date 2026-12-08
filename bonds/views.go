@@ -12,7 +12,7 @@ var vBondCashflowCalendar = util.View{
     FROM moex_bond_cashflows FINAL
     GROUP BY secid
 )
-SELECT c.secid, c.isin, c.board, c.short_name, c.sec_name, c.instrument_type, c.currency,
+SELECT c.secid, c.isin, c.board, c.list_level, c.short_name, c.sec_name, c.instrument_type, c.currency,
        c.coupon_type, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
        c.price, c.offer_type, c.issue_hash, c.source, c.updated_at
 FROM moex_bond_cashflows AS c FINAL
@@ -30,6 +30,7 @@ INNER JOIN latest AS l
 		"secid":           "Код выпуска MOEX (SECID)",
 		"isin":            "ISIN выпуска",
 		"board":           "Режим торгов MOEX: TQCB (корпоративные) или TQOB (ОФЗ)",
+		"list_level":      "Уровень листинга MOEX (LISTLEVEL): 1, 2, 3; пусто — MOEX не указал",
 		"short_name":      "Короткое имя выпуска",
 		"sec_name":        "Полное наименование выпуска",
 		"instrument_type": "ofz_bond — ОФЗ; corporate_bond — TQCB-выпуск (точная классификация MOEX TYPE — в витрине доходности)",
