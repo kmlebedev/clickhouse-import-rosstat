@@ -92,7 +92,7 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | — |
-| Статус | ⏳ In Progress — phase 1 (`acra_ratings` + `v_vdo_issuer`) merged в PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639); phase 2 — research альтернативных агентств (этот PR); Q&A: определение ВДО |
+| Статус | ⏳ In Progress — phase 1 (`acra_ratings` + `v_vdo_issuer`) merged в PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639); phase 2 — research альтернативных агентств (PR [#640](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/640)); Q&A: определение ВДО |
 | Issue | [#377](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/377) |
 | Роль | `role:go` (phase 2 — импортёр `nra_ratings`; research 2026-12-08) |
 | Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) · [2026-12-08-rating-agencies-alternatives.md](research/2026-12-08-rating-agencies-alternatives.md) |
@@ -413,7 +413,7 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | Пункт | Статус |
 |---|---|
 | `ofz-market/1.1` | 🔶 PR [#380](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/380), In Review |
-| `ofz-market/1.2` | ⏳ phase 1 merged (PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639)); phase 2 — research альтернативных агентств (этот PR), следующий шаг — импортёр `nra_ratings` |
+| `ofz-market/1.2` | ⏳ phase 1 merged (PR [#639](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/639)); phase 2 — research альтернативных агентств (PR [#640](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/640)), следующий шаг — импортёр `nra_ratings` |
 | `ofz-market/1.3` | ❌ |
 | `ofz-market/1.4` | 🔶 In Review: PR1 — `moex_bond_cashflows`, витрина `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 — 52 623 строки / 3 000 выпусков, 80 без будущих дат (warn), повтор no-op |
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
