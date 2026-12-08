@@ -92,10 +92,11 @@
 |---|---|
 | Приоритет | P1 |
 | Зависит от | — |
-| Статус | 🔶 In Review — PR [#638](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/638) (research); phase-1 GO (MOEX/Transaq + ACRA), полные финансы/события — NO-GO; Q&A: определение ВДО |
+| Статус | ⏳ In Progress — phase 1 (`acra_ratings` + `v_vdo_issuer`), ветка `feat/ofz-market-1.2-acra`; research PR [#638](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/638) merged; Q&A: определение ВДО |
 | Issue | [#377](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/377) |
-| Роль | `role:research` (handoff phase 1 — `role:go`) |
+| Роль | `role:go` (phase 1; research завершён) |
 | Research / handoff | [2026-12-07-vdo-universe-sources.md](research/2026-12-07-vdo-universe-sources.md) |
+| Spec / Plan | [2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md](superpowers/specs/2026-12-08-ofz-market-1.2-acra-vdo-issuer-design.md) · [план](superpowers/plans/2026-12-08-ofz-market-1.2-acra-vdo-issuer.md) |
 
 **Цель.** Собрать вселенную коротких по дюрации ВДО и данные эмитентов для внешнего комплаенс-контура.
 
@@ -410,7 +411,7 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | Пункт | Статус |
 |---|---|
 | `ofz-market/1.1` | 🔶 PR [#380](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/380), In Review |
-| `ofz-market/1.2` | ❌ |
+| `ofz-market/1.2` | ⏳ |
 | `ofz-market/1.3` | ❌ |
 | `ofz-market/1.4` | 🔶 In Review: PR1 — `moex_bond_cashflows`, витрина `v_bond_cashflow_calendar`; живая приёмка 2026-12-06 — 52 623 строки / 3 000 выпусков, 80 без будущих дат (warn), повтор no-op |
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
