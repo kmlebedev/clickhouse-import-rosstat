@@ -512,7 +512,7 @@ func (s *mtForecastStat) Import(ctx context.Context, conn driver.Conn) (count in
 		// умеет вернуть no-op («версия известна и число точек совпало»), и тогда новый по гейту
 		// выпуск остался бы молча неимпортированным — следующий прогон снова счёл бы его новым.
 		// Проверка делает эту дыру громкой ошибкой выпуска, а continue сохраняет независимость
-		// остальных выпусков (прецедент — cbrDipReleaseWritten).
+		// остальных выпусков (прецедент — cbrDipReleaseRows).
 		if writeErr := mtForecastReleaseWritten(ctx, conn, release); writeErr != nil {
 			errs = append(errs, writeErr)
 			continue

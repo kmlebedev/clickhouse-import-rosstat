@@ -10,14 +10,17 @@ import (
 	"github.com/xuri/excelize/v2"
 )
 
-// Разбор книги cbr_dip_bulletin проверяется на трёх живых выпусках (спека §3.8): современная
+// Разбор книги cbr_dip_bulletin проверяется на четырёх живых выпусках (спека §3.8): современная
 // вёрстка (26-06: лист SAAR и лист безработицы), свежий выпуск без листа безработицы (26-07:
-// лист занятости вместо него) и старая вёрстка (2021-06: шапка без ячейки «Дата» и сноска
-// «Источник: Росстат, расчет ДИП» ниже данных). Фикстуры — урезанные zip-хирургией реальные
-// файлы ЦБ: разметка, шапки и значения в них те же, что у источника (стандарт §11.1–11.2).
+// лист занятости вместо него), выпуск без объявленных рядов вовсе (26-08: 21 лист без SAAR и
+// рынка труда — набор графиков приложения переменный) и старая вёрстка (2021-06: шапка без
+// ячейки «Дата» и сноска «Источник: Росстат, расчет ДИП» ниже данных). Фикстуры — урезанные
+// zip-хирургией реальные файлы ЦБ: разметка, шапки и значения в них те же, что у источника
+// (стандарт §11.1–11.2).
 const (
 	dipFixture2606 = "testdata/dip_bulletin_26-06.xlsx"
 	dipFixture2607 = "testdata/dip_bulletin_26-07.xlsx"
+	dipFixture2608 = "testdata/dip_bulletin_26-08.xlsx"
 	dipFixture2106 = "testdata/dip_bulletin_2021-06.xlsx"
 )
 
@@ -42,6 +45,12 @@ var dipFixtureReleases = map[string]dipRelease{
 		URL:             dipUrlPrefix + "/Collection/Collection/File/36593/stat_bulletin_21-06.xlsx",
 		PublicationDate: dipDate(2021, time.September, 1),
 		Release:         "21-06",
+	},
+	dipFixture2608: {
+		ID:              "64590",
+		URL:             dipUrlPrefix + "/Collection/Collection/File/64590/bulletin_26-08.xlsx",
+		PublicationDate: dipDate(2026, time.December, 8),
+		Release:         "26-08",
 	},
 }
 
@@ -684,9 +693,9 @@ func TestDipFailFastOnFixture(t *testing.T) {
 	}
 }
 
-// TestDipEmptyBookFails: пустая книга (лист Sheet1 без заголовка) — та же ветка «нет ни одного
-// объявленного листа», что и переименованная книга: «0 rows» по нераспознанной разметке выглядел
-// бы успешным прогоном (стандарт §6.4).
+// TestDipEmptyBookFails: пустая книга (лист Sheet1 без заголовка) — ветка «нет ни одного
+// объявленного листа и ни одного признака приложения ДИП»: «0 rows» по нераспознанной разметке
+// выглядел бы успешным прогоном (стандарт §6.4).
 func TestDipEmptyBookFails(t *testing.T) {
 	f := excelize.NewFile()
 	t.Cleanup(func() { _ = f.Close() })
@@ -700,6 +709,55 @@ func TestDipEmptyBookFails(t *testing.T) {
 	if !strings.Contains(err.Error(), "ни одного объявленного листа") {
 		t.Errorf("ошибка %q не называет причину (нет объявленных листов)", err)
 	}
+}
+
+// TestDipAppendixSigns: книга узнаётся как приложение ДИП по устойчивым заголовкам графиков ЦБ,
+// а не по объявленным листам. Заголовки взяты из живых файлов: 26-08 (новый состав — SAAR и
+// рынка труда нет), 26-07 (SAAR), 20-06 (старая формулировка «инфляции 4%»). «Приложение» и
+// пустые заголовки признаков не дают — для них остаётся fail-fast.
+func TestDipAppendixSigns(t *testing.T) {
+	for name, tc := range map[string]struct {
+		titles []string
+		want   bool
+	}{
+		"26-08: новый состав": {titles: []string{
+			"Рост цен, соответствующий траектории 4%, % м/м",
+			"Показатели* базовой инфляции и медиана, % в годовом выражении",
+			"Медиана роста цен (558 позиций в 2026 г.), % в годовом выражении",
+		}, want: true},
+		"26-07: объявленный лист SAAR": {titles: []string{
+			"Сезонно сглаженный рост цен, % м/м SAAR",
+			"Уровень занятости, %",
+		}, want: true},
+		"20-06: старая формулировка": {titles: []string{
+			"Рост цен, соответствующий инфляции 4%, % м/м",
+		}, want: true},
+		"перенос строки и кавычки": {titles: []string{
+			"Инфляционные ожидания \r\nнаселения и наблюдаемая инфляция, % г/г",
+		}, want: true},
+		"чужой файл":   {titles: []string{"Приложение", "Приложение 2"}, want: false},
+		"пустая книга": {titles: []string{""}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := cbrDipLooksLikeAppendix(tc.titles); got != tc.want {
+				t.Errorf("cbrDipLooksLikeAppendix(%v) = %v, want %v", tc.titles, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDipReleaseWithoutDeclaredSheetsWarns: выпуск 26-08 (декабрь 2026) вышел без листов SAAR и
+// рынка труда — ни одного объявленного ряда в книге нет. Это свойство источника (набор графиков
+// приложения переменный), а не поломка: разбор предупреждает и отдаёт 0 точек без ошибки.
+// Ошибка здесь означала бы вечно красный шаг dagu и остановку всей цепочки cbr (ошибка staging
+// 2026-12-09); «0 rows» без предупреждения скрыл бы, чего именно в выпуске нет.
+func TestDipReleaseWithoutDeclaredSheetsWarns(t *testing.T) {
+	hook := dipWarnHook(t)
+	points := dipParseFixture(t, dipFixture2608)
+	if len(points) != 0 {
+		t.Errorf("точек %d, want 0: в выпуске 26-08 нет объявленных рядов", len(points))
+	}
+	dipAssertWarn(t, hook, "26-08", "64590", "не публикует объявленные ряды", "saar_all_goods", "unemployment_sa")
 }
 
 // TestDipMissingSheetWarns: в выпуске 26-07 листа безработицы нет вовсе — штатный случай спеки

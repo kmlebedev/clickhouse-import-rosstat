@@ -229,7 +229,7 @@ func (c *dipFakeConn) Query(_ context.Context, query string, _ ...any) (driver.R
 	return c.rows, nil
 }
 
-// QueryRow — ответ проверки «строки выпуска в таблице есть» (cbrDipReleaseWritten). Ошибка
+// QueryRow — ответ проверки «строки выпуска в таблице есть» (cbrDipReleaseRows). Ошибка
 // запроса у clickhouse-go приходит из Scan, а не из QueryRow: сценарий «запрос не выполнен»
 // моделируется полем scanErr у dipFakeRow. row == nil — сценарий до проверки не доходил, и
 // паника на Scan здесь означает обращение, которого фейк не обещал.
@@ -293,7 +293,7 @@ func (r *dipFakeRows) Close() error {
 }
 
 // dipFakeRow — ответ QueryRow проверки «строки выпуска в таблице есть»: число строк выпуска.
-// Объявлен только Scan — единственный метод, который вызывает cbrDipReleaseWritten; Err и
+// Объявлен только Scan — единственный метод, который вызывает cbrDipReleaseRows; Err и
 // ScanStruct унаследованы nil-заглушками (вызов — паника: фейк их не обещал). Сбой запроса у
 // clickhouse-go приходит именно из Scan, поэтому сценарий «запрос не выполнен» — scanErr, а не
 // ошибка QueryRow. Тип приёмника проверяется: count() сканируется только в *uint64, и ответ
@@ -380,16 +380,19 @@ func TestDipKnownReleasesErrors(t *testing.T) {
 	}
 }
 
-// TestDipReleaseWritten: успешный импорт выпуска подтверждён его строками в таблице (спека §3.5
-// шаг 4): число строк по release_id больше нуля — nil. Запрос пиннится литералом целиком: FINAL
-// читает смёрженное состояние (стандарт §9.2), имя таблицы — то же, что у импортёра, а id выпуска
-// уходит плейсхолдером драйвера, а не подстановкой в текст (release_id — данные страницы, и
-// литерал в запросе разошёлся бы с ними молча).
-func TestDipReleaseWritten(t *testing.T) {
+// TestDipReleaseRows: число строк выпуска в таблице — ответ на «выпуск записан?» (спека §3.5 шаг
+// 4). Запрос пиннится литералом целиком: FINAL читает смёрженное состояние (стандарт §9.2), имя
+// таблицы — то же, что у импортёра, а id выпуска уходит плейсхолдером драйвера, а не подстановкой
+// в текст (release_id — данные страницы, и литерал в запросе разошёлся бы с ними молча).
+func TestDipReleaseRows(t *testing.T) {
 	release := dipFixtureReleases[dipFixture2606]
 	conn := &dipFakeConn{row: &dipFakeRow{written: 544}}
-	if err := cbrDipReleaseWritten(context.Background(), conn, release); err != nil {
-		t.Fatalf("cbrDipReleaseWritten: %v", err)
+	written, err := cbrDipReleaseRows(context.Background(), conn, release)
+	if err != nil {
+		t.Fatalf("cbrDipReleaseRows: %v", err)
+	}
+	if written != 544 {
+		t.Errorf("строк выпуска %d, want 544 (ответ фейка)", written)
 	}
 	if len(conn.queries) != 1 || conn.queries[0] != "SELECT count() FROM cbr_dip_bulletin FINAL WHERE release_id = ?" {
 		t.Errorf("запросы проверки = %v, ожидался один SELECT count() FROM cbr_dip_bulletin FINAL WHERE release_id = ?", conn.queries)
@@ -399,33 +402,50 @@ func TestDipReleaseWritten(t *testing.T) {
 	}
 }
 
-// TestDipReleaseWrittenMissing: шаблон вернул no-op (версия известна), но строк выпуска в таблице
-// нет — ошибка с именем выпуска (release + id) и подсказкой про source_publications: молча
-// пропущенный выпуск следующий прогон снова счёл бы новым (спека §3.5 шаг 4). Состояние
-// практически недостижимо (число точек всей таблицы растёт с каждым выпуском), но тихая дыра
-// обязана стать громкой ошибкой.
-func TestDipReleaseWrittenMissing(t *testing.T) {
+// TestDipReleaseRowsMissing: ноль строк — не ошибка чтения, а число: решение «пропустить выпуск
+// или упасть» принимает cbrDipReleaseSkipped. Ноль на полном импорте невозможен (Send сделал бы
+// точки видимыми), поэтому 0 — признак no-op-пути по известной версии пустого выпуска (26-08).
+func TestDipReleaseRowsMissing(t *testing.T) {
 	release := dipFixtureReleases[dipFixture2606]
-	conn := &dipFakeConn{row: &dipFakeRow{}}
-	err := cbrDipReleaseWritten(context.Background(), conn, release)
-	if err == nil {
-		t.Fatal("ожидалась ошибка: успех шаблона без строк выпуска — ровно та тихая дыра, ради которой проверка написана")
+	written, err := cbrDipReleaseRows(context.Background(), &dipFakeConn{row: &dipFakeRow{}}, release)
+	if err != nil {
+		t.Fatalf("ноль строк — не ошибка запроса, получено %v", err)
 	}
-	for _, want := range []string{"cbr_dip_bulletin", "26-06", "62343", "no-op", "source_publications", "повторите прогон"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("ошибка %q не содержит %q", err, want)
-		}
+	if written != 0 {
+		t.Errorf("строк выпуска %d, want 0", written)
 	}
 }
 
-// TestDipReleaseWrittenError: сбой чтения — ошибка прогона, а не «считаем, что записано»:
+// TestDipReleaseSkipped: «выпуск без объявленных рядов» — это 0 точек разбора (книга узнана как
+// приложение ДИП, но выпуск ничего из объявленного не публикует) или 0 строк в таблице (шаблон
+// ушёл в no-op по известной версии того же пустого выпуска). Выпуск, записавший точки, не
+// пропускается: 544 точки и 544 строки — импорт.
+func TestDipReleaseSkipped(t *testing.T) {
+	for name, tc := range map[string]struct {
+		points  int64
+		written uint64
+		want    bool
+	}{
+		"разбор без объявленных рядов": {points: 0, written: 0, want: true},
+		"no-op известной версии":       {points: 544, written: 0, want: true},
+		"выпуск записан":               {points: 544, written: 544, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := cbrDipReleaseSkipped(tc.points, tc.written); got != tc.want {
+				t.Errorf("cbrDipReleaseSkipped(%d, %d) = %v, want %v", tc.points, tc.written, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestDipReleaseRowsError: сбой чтения — ошибка прогона, а не «считаем, что записано»:
 // проглоченный сбой проверки пропустил бы ровно ту дыру, ради которой она написана. Ошибка
 // оборачивает причину (errors.Is) и называет выпуск. Сбой запроса у clickhouse-go приходит из
 // Scan — им и моделируется «запрос не выполнен».
-func TestDipReleaseWrittenError(t *testing.T) {
+func TestDipReleaseRowsError(t *testing.T) {
 	release := dipFixtureReleases[dipFixture2606]
 	scanErr := errors.New("фейковое соединение: число строк выпуска не прочитано")
-	err := cbrDipReleaseWritten(context.Background(), &dipFakeConn{row: &dipFakeRow{scanErr: scanErr}}, release)
+	_, err := cbrDipReleaseRows(context.Background(), &dipFakeConn{row: &dipFakeRow{scanErr: scanErr}}, release)
 	if err == nil {
 		t.Fatal("ожидалась ошибка чтения")
 	}
