@@ -10,22 +10,32 @@
 // банкам, в долях). Новые таблицы хранят проценты, как их отдаёт источник, — смешивать единицы в
 // одной витрине запрещено (см. комментарий v_domrf_mortgage).
 //
-// Источник закрыт вероятностным антиботом ServicePipe: на часть запросов страница приходит
-// HTTP 200 с JS-оболочкой вместо HTML. Поэтому страница качается только через domrfGetPage
-// (повторы + детект оболочки), а файлы — обычным GET: на них антибот не распространяется
-// (проверено 2026-10-23, docs/research/2026-10-23-domrf-analytics-sources.md).
+// Источник закрыт антиботом ServicePipe. До 2026-12-14 оболочка приходила вероятностно (повторы
+// помогали), с 2026-12-14 — на каждый запрос без браузера, а WAF отвечает 403 и на content-API;
+// поэтому страница качается только через domrfGetPage (повторы + детект оболочки), а импортёры
+// отличают недоступность источника от поломки разметки (errDomrfSourceUnavailable) и при уже
+// наполненной таблице пропускают обновление с предупреждением (domrfSkipUnavailable, стандарт
+// §12.3). Недельные ставки при доступном API догружаются из PDF-выпусков раздела 823
+// (domrf/weekly_pdf.go). Разведка — docs/research/2026-10-23-domrf-analytics-sources.md.
 package domrf
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 	"github.com/PuerkitoBio/goquery"
 	"github.com/kmlebedev/clickhouse-import-rosstat/util"
+	log "github.com/sirupsen/logrus"
 )
 
 const (
@@ -42,12 +52,6 @@ const (
 	// атрибутов — коды блоков: statistical_series, mortgage-dinamika-stavok, …).
 	domrfAppSelector = "main#app"
 
-	// domrfMaxAttempts / domrfRetryDelay — политика повторов страницы: антибот вероятностный
-	// (2026-10-23: 1–5 успехов из 8–20 попыток, а окно из 8 попыток подряд может не дать ни одной).
-	// 20 попыток с паузой 2 с и джиттером дают отказ ≈0,1 % при p=0,3 на попытку; джиттер не даёт
-	// повторять запросы синхронно с другими сессиями и с самим WAF.
-	domrfMaxAttempts = 20
-	domrfRetryDelay  = 2 * time.Second
 	// domrfChallengeMaxBytes — верхняя граница размера JS-оболочки (1 787–1 795 байт на
 	// 2026-10-23); реальная страница — 110–130 КБ. Порог отделяет оболочку от любой настоящей
 	// страницы с запасом в 25 раз.
@@ -73,18 +77,46 @@ func domrfIsChallenge(page []byte) bool {
 	return false
 }
 
+// domrfMaxAttempts / domrfRetryDelay — политика повторов страницы: антибот вероятностный по
+// замыслу (2026-10-23: 1–5 успехов из 8–20 попыток), с 2026-12-14 оболочка приходит на каждый
+// запрос без браузера, и жёсткий блок WAF (403/429) выходит из цикла сразу. Переменные, а не
+// константы, ради тестов: подмена на 2 попытки с паузой 1 мс проверяет ветку без 40 секунд сна.
+var (
+	domrfMaxAttempts = 20
+	domrfRetryDelay  = 2 * time.Second
+)
+
+// errDomrfSourceUnavailable — источник не отдал страницу или API: JS-оболочка ServicePipe после
+// всех попыток либо WAF-блок (403). Отдельная причина, а не строка: импортёры, у которых есть
+// резервный путь или допустим пропуск обновления, отличают её от поломки разметки и не валят шаг
+// из-за антибота (стандарт §12.3). С 2026-12-14 WAF блокирует запросы без браузерного JS на всех
+// путях (страница, API-листинг, файлы), поэтому «недоступен» — штатное состояние источника.
+var errDomrfSourceUnavailable = fmt.Errorf("источник недоступен")
+
+// domrfPageFetcher — загрузчик HTML-страницы; переменная, а не прямой вызов, ради тестов рынка:
+// подмена на заведомо падающий загрузчик проверяет резервные ветки без 20 сетевых попыток.
+var domrfPageFetcher = domrfGetPage
+
 // domrfGetPage качает страницу, повторяя запрос, пока не придёт содержимое вместо оболочки.
 // Ошибка последней попытки возвращается вызывающему: «страница не получена» — это сбой прогона,
 // а не «0 строк» (иначе пустая таблица выглядела бы успешным импортом).
 func domrfGetPage(pageUrl string) ([]byte, error) {
 	var lastErr error
 	for attempt := 1; attempt <= domrfMaxAttempts; attempt++ {
-		page, err := util.GetPage(pageUrl)
+		// GetFileBytesChecked, а не GetPage: WAF отвечает 403 страницей блокировки, и без проверки
+		// статуса она ушла бы в разбор как «страница без блоков данных» — неотличимо от смены
+		// разметки. 403/429/5xx и сетевой сбой — причина недоступности источника, 400/404 — нет.
+		page, err := util.GetFileBytesChecked(pageUrl)
 		switch {
 		case err != nil:
-			lastErr = err
+			lastErr = domrfTransportError(err)
+			if domrfStatusBlocked(err) {
+				// Жёсткий блок WAF (403/429/3xx) не снимется паузой в 2 секунды: 20 повторов
+				// только долбили бы закрытый источник. JS-оболочка (200) ретраится как раньше.
+				return nil, fmt.Errorf("%s: страница не получена (блокировка WAF): %w", pageUrl, lastErr)
+			}
 		case domrfIsChallenge(page):
-			lastErr = fmt.Errorf("JS-оболочка антибота ServicePipe (%d байт)", len(page))
+			lastErr = fmt.Errorf("%w: JS-оболочка антибота ServicePipe (%d байт)", errDomrfSourceUnavailable, len(page))
 		default:
 			return page, nil
 		}
@@ -92,7 +124,31 @@ func domrfGetPage(pageUrl string) ([]byte, error) {
 			time.Sleep(domrfRetryDelay/2 + rand.N(domrfRetryDelay))
 		}
 	}
+	// Недоступность — по ошибке последней попытки: ранний 503, за которым пришёл 404, означает
+	// смену пути, а не блокировку, и пропуск обновления не должен это глушить (lastErr несёт
+	// sentinel только у оболочки и классифицированной блокировки).
 	return nil, fmt.Errorf("%s: страница не получена за %d попыток: %w", pageUrl, domrfMaxAttempts, lastErr)
+}
+
+// domrfStatusRe — код HTTP-статуса в ошибке util.GetFileBytesChecked/PostFileBytes
+// («GET …: статус 403: …», «POST …: status 400: …»). Единственный способ отличить блокировку
+// (403/429/3xx/5xx) от контрактной ошибки (400/404), которую нельзя глотать как недоступность.
+// Строковый контракт с util — до появления типизированной ошибки статуса (прецедент —
+// util.SourceReadError); при смене формата сообщения util классификация вернёт «не блокировка».
+var domrfStatusRe = regexp.MustCompile(`(?:статус|status) (\d{3})`)
+
+// domrfStatusBlocked — ошибка транспорта несёт жёсткий блок WAF (403/429) или нестандартный
+// редирект (3xx): повторять запрос бессмысленно, ответ детерминирован.
+func domrfStatusBlocked(err error) bool {
+	if err == nil {
+		return false
+	}
+	m := domrfStatusRe.FindStringSubmatch(err.Error())
+	if m == nil {
+		return false
+	}
+	code, convErr := strconv.Atoi(m[1])
+	return convErr == nil && (code == http.StatusForbidden || code == http.StatusTooManyRequests || (code >= 300 && code < 400))
 }
 
 // domrfBlocks возвращает атрибуты main#app: имя атрибута — код блока, значение — JSON блока.
@@ -134,6 +190,44 @@ func domrfBlock[T any](blocks map[string]string, name string) (out T, err error)
 	return out, nil
 }
 
+// domrfTransportError классифицирует ошибку транспорта: 403/429/3xx/5xx и сетевой сбой —
+// недоступность источника (errDomrfSourceUnavailable), 400/404 и прочие статусы — обычная ошибка
+// (контракт, переехавший путь, смена разметки). Без классификации «пропуск обновления» глушил бы
+// поломки.
+func domrfTransportError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if m := domrfStatusRe.FindStringSubmatch(err.Error()); m != nil {
+		code, convErr := strconv.Atoi(m[1])
+		if convErr == nil && code != http.StatusForbidden && code != http.StatusTooManyRequests && code < 500 && (code < 300 || code >= 400) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", errDomrfSourceUnavailable, err)
+}
+
+// domrfSkipUnavailable превращает недоступность источника в предупреждение, если таблица уже
+// наполнена: антибот не должен валить шаг и лишать данных следующие импортёры цепочки (стандарт
+// §12.3), а пропущенное обновление видно в логе шага. Пустая таблица — по-прежнему ошибка:
+// пропускать нечего, и «0 строк» скрыло бы, что источник не прочитан ни разу. Любая другая ошибка
+// возвращается как есть — поломка разметки или базы обязана остаться громкой.
+func domrfSkipUnavailable(ctx context.Context, conn driver.Conn, table string, err error) error {
+	if err == nil || !errors.Is(err, errDomrfSourceUnavailable) {
+		return err
+	}
+	var rows uint64
+	if qerr := conn.QueryRow(ctx, "SELECT count() FROM "+table+" FINAL").Scan(&rows); qerr != nil {
+		return fmt.Errorf("%s: число строк таблицы не прочитано: %w", table, qerr)
+	}
+	if rows == 0 {
+		return err
+	}
+	log.Warnf("%v — обновление пропущено, таблица %s остаётся на последней загруженной версии (%d точек)",
+		err, table, rows)
+	return nil
+}
+
 // domrfPriceIndexRequest — тело POST индекса цен. Поля повторяют запрос фронта источника:
 // date_from/date_to существуют в контракте, но API их не принимает (400 на любой формат),
 // поэтому всегда nil — история отдаётся целиком.
@@ -163,9 +257,12 @@ func domrfPostPriceIndex(payload []byte) ([]byte, error) {
 		body, err := util.PostFileBytes(domrfPriceIndexUrl, payload, headers)
 		switch {
 		case err != nil:
-			lastErr = err
+			lastErr = domrfTransportError(err)
+			if domrfStatusBlocked(err) {
+				return nil, fmt.Errorf("%s: ответ не получен (блокировка WAF): %w", domrfPriceIndexUrl, lastErr)
+			}
 		case domrfIsChallenge(body):
-			lastErr = fmt.Errorf("JS-оболочка антибота ServicePipe (%d байт)", len(body))
+			lastErr = fmt.Errorf("%w: JS-оболочка антибота ServicePipe (%d байт)", errDomrfSourceUnavailable, len(body))
 		default:
 			return body, nil
 		}

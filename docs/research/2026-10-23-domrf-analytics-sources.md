@@ -140,3 +140,35 @@ curl -sSL -H 'Content-Type: application/json' -X POST \
 - Индекс цен: `https://xn--d1aqf.xn--p1ai/price-index/`
 - Жилищное строительство: `https://xn--d1aqf.xn--p1ai/analytics/housing-construction/`
 - ЕИСЖС: `https://xn--80az8a.xn--d1aqf.xn--p1ai/`
+
+## Обновление 2026-12-14: антибот стал детерминированным
+
+Проверка после трёх подряд падений DAG `domrf` (30.11, 07.12, 14.12; шаг `domrf_mortgage_weekly`,
+20 попыток подряд — JS-оболочка 1822 байта):
+
+- **Страница** `/analytics/mortgage/` отдаёт JS-оболочку ServicePipe на **каждый** запрос без
+  браузера (curl с полным набором браузерных заголовков, HTTP/1.1 и HTTP/2 — одинаково). Браузер
+  открывает страницу: оболочка решается JS, а не блокировкой IP.
+- **Content-API** (`/api/v2/content/analytics/list/`, `/api/v2/content/download/…`) с этого же дня
+  отвечает 403 страницей WAF («Доступ заблокирован [403]», 45 КБ) — и с dev-хоста, и со staging.
+  Раньше (13:27 того же дня) листинг отдавался без cookie; после серии запросов — 403.
+- **JSON-API индекса цен** (`/api/v2/priceindex/living/changesfull/`, `…/mainchart/`) на 2026-12-14
+  ещё работает: `domrf_price_index` обновился до 2026-10 (21 000 точек).
+- Блоки `main#app` по-прежнему живут только в HTML страницы: сеть браузера показывает лишь
+  `analytics/list` и `press-release`, JSON-эндпоинта для блоков нет (перебраны `analytics/item`,
+  `analytics/page`, `blocks`, `files`, `download/list` — 404). Идентификатор элемента
+  `statistical_series` стабилен (`273751`), но `file.src` содержит меняющийся fileId
+  (`/api/v2/content/download/273751/<fileId>/`), и старый fileId отдаёт 404 — без страницы актуальный
+  fileId взять негде.
+
+Следствия для импортёров (реализовано в ветке `fix/domrf-source-unavailable`):
+
+- `domrf_mortgage_weekly`: резервный путь — официальные недельные PDF раздела 823
+  (`GET /api/v2/content/analytics/list/?section=823&include=Y`, затем `pdftotext -layout`).
+  На первой странице таблица «Средневзвешенные ставки по ТОП-20 банков» с теми же четырьмя
+  активными продуктами; сверка 16.10.2026 — 18,76 / 10,00 / 18,69 / 18,39 = блок JSON =
+  `domrf_mortgage_weekly` строки 2026-10-16. Догружаются только недели новее `max(date)`.
+- Все три импортёра: недоступность источника (`errDomrfSourceUnavailable`) при наполненной таблице —
+  пропуск обновления с предупреждением (`domrfSkipUnavailable`); пустая таблица — ошибка.
+  DAG остаётся зелёным, данные — на последних загруженных выпусках (weekly 2026-10-16, market
+  2026-09) до открытия источника.
