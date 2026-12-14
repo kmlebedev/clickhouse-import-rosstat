@@ -330,7 +330,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P0 |
 | Зависит от | `ofz-market/1.4` (PR #634, merged), `transaq-clickhouse-exporter` PR #20 (currency + sec_info history, merged) |
 | Issue | [#635](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/635) |
-| Статус | 🔶 In Review — PR [#636](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/636); локальная приёмка 2026-12-06: 3000 выпусков, top ждёт Transaq-подписку |
+| Статус | ✅ PR [#636](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/636) merged 2026-12-06; локальная приёмка 2026-12-06: 3000 выпусков, top ждёт Transaq-подписку |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-06-corporate-fx-bond-yield-design.md), [plan](superpowers/plans/2026-12-06-corporate-fx-bond-yield.md) |
 
@@ -339,6 +339,30 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 **Критерий приёмки.** Юнит-тесты effective yield/put/амортизации/НКД; `bond_yield` читает Transaq и не выдаёт цену при её отсутствии; top-20 FX с риск-флагами; 5 сверок с MOEX effective; `make all`, `make docs-check`, `dagu validate`, `make mcp-check`; нет рекомендаций.
 
 **Не делать.** Не считать амортизацию/оферты по догадке, не использовать нулевой `transaq_securities_info.accruedint`, не смешивать SORS и облигации.
+
+### `ofz-market/1.12` — SQL-калькулятор доходности облигаций и TOP-срезы
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P0 |
+| Зависит от | `ofz-market/1.11` (PR #636, merged) |
+| Issue | [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
+| Статус | ⏳ In Progress |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-14-bond-yield-sql-calculator-design.md), [plan](superpowers/plans/2026-12-14-bond-yield-sql-calculator.md) |
+
+**Цель.** Перенести расчёт доходности/дюрации/НКД и горизонтных фактов в ClickHouse SQL,
+дать единый экран ОФЗ/корпоративных/ВДО, TOP по доходности в срезах риск × дюрация и
+калькулятор свободных средств; Grafana читает только витрины.
+
+**Критерий приёмки.** SQL-расчёт (`arrayFold`) и parity-фикстуры; снимок `bond_yield_daily`
+с `settle_date`/`lot_size`/`buy_*`/горизонтными фактами; витрины `v_bond_screen`,
+`v_bond_top`, `v_bond_calculator`; `v_vdo_issuer` — фильтр поверх экрана; дашборд
+`bond-calculator` как код; `make all`, `make docs-check`, `make grafana-validate`,
+`make grafana-build`, `make mcp-check`; нет рекомендаций.
+
+**Не делать.** Не смешивать FX с рублёвым бюджетом и не прогнозировать курс; не считать
+купоны в окне гарантированным доходом без даты фиксации; не подменять рейтинг оценкой.
 
 ---
 
@@ -419,5 +443,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
 | `ofz-market/1.6` | 🔶 In Review: дашборд `transaq-trades` собран кодом (5 панелей в 2 рядах), артефакт `dashboard/transaq-trades.json`; приёмка — этим PR |
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
+| `ofz-market/1.12` | ⏳ In Progress — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
