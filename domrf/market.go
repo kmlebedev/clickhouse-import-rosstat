@@ -55,10 +55,11 @@ func (s *domrfMortgageMarket) Name() string {
 }
 
 // beforeImport вычисляет DataUrl во время Import(), а не в init(): сетевые вызовы в init()
-// запрещены (ARCHITECTURE.md §8.6). Страница качается через domrfGetPage — с повторами на
-// JS-оболочку ServicePipe.
+// запрещены (ARCHITECTURE.md §8.6). Страница качается через domrfPageFetcher — с повторами на
+// JS-оболочку ServicePipe; недоступность страницы оборачивается errDomrfSourceUnavailable,
+// чтобы Import мог пропустить месячное обновление, а не уронить шаг.
 func (s *domrfMortgageMarket) beforeImport(_ context.Context, _ driver.Conn) error {
-	page, err := domrfGetPage(domrfAnalyticsPage)
+	page, err := domrfPageFetcher(domrfAnalyticsPage)
 	if err != nil {
 		return fmt.Errorf("%s: %w", domrfMarketTable, err)
 	}
@@ -76,6 +77,15 @@ func (s *domrfMortgageMarket) beforeImport(_ context.Context, _ driver.Conn) err
 	s.DataUrl = domrfSite + block.Props.File.Src
 	log.Infof("%s: книга %s (публикация %s, %s)", domrfMarketTable, s.DataUrl, block.Props.File.Date, block.Props.SubTitle)
 	return nil
+}
+
+// Import — шаблонный цикл с одной оговоркой: недоступность источника (страница аналитики за
+// антиботом) — предупреждение и пропуск месячного обновления, если таблица уже наполнена
+// (domrfSkipUnavailable). Месячная книга обновляется раз в месяц, поэтому пропуск одного прогона
+// оставляет прошлый выпуск; пустая таблица остаётся ошибкой.
+func (s *domrfMortgageMarket) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
+	count, err = s.ClickHouseImport.Import(ctx, conn)
+	return count, domrfSkipUnavailable(ctx, conn, domrfMarketTable, err)
 }
 
 // importXls разбирает книгу в батч. Разбор чистый (domrfMarketPoints), запись — единственная

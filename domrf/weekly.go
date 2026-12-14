@@ -36,9 +36,29 @@ func (s *domrfMortgageWeekly) Import(ctx context.Context, conn driver.Conn) (cou
 	if err = conn.Exec(ctx, domrfWeeklyDdl); err != nil {
 		return count, err
 	}
-	page, err := domrfGetPage(domrfAnalyticsPage)
-	if err != nil {
-		return count, fmt.Errorf("%s: %w", domrfWeeklyTable, err)
+	count, err = s.importPoints(ctx, conn)
+	return count, domrfSkipUnavailable(ctx, conn, domrfWeeklyTable, err)
+}
+
+// importPoints — путь данных одного прогона. Страница аналитики — основной путь: в блоке
+// mortgage-dinamika-stavok лежит вся история (254 недели). С 2026-12-14 ServicePipe отдаёт
+// JS-оболочку на каждый запрос без браузера, поэтому недоступность страницы — повод взять недели
+// из официальных PDF-выпусков раздела 823 (domrfWeeklyBackfillPDF): те же ставки топ-20. Если
+// недоступен и API, ошибка уходит с errDomrfSourceUnavailable — Import превратит её в пропуск
+// прогона с предупреждением (domrfSkipUnavailable).
+func (s *domrfMortgageWeekly) importPoints(ctx context.Context, conn driver.Conn) (count int64, err error) {
+	page, pageErr := domrfPageFetcher(domrfAnalyticsPage)
+	if pageErr != nil {
+		log.Warnf("%s: страница аналитики недоступна (%v) — ставки берутся из PDF-выпусков раздела 823 (резервный путь)",
+			domrfWeeklyTable, pageErr)
+		if count, err = domrfWeeklyBackfillPDF(ctx, conn); err != nil {
+			return count, fmt.Errorf("резервный путь PDF: %w", err)
+		}
+		if err = afterDomrfMacro(ctx, conn); err != nil {
+			return count, err
+		}
+		log.Infof("Imported %d rows of %s", count, domrfWeeklyTable)
+		return count, nil
 	}
 	blocks, err := domrfBlocks(page)
 	if err != nil {

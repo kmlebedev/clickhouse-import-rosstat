@@ -154,13 +154,20 @@ func domrfPriceIndexFetchAll(regions []string) ([]domrfPriceIndexPoint, error) {
 	return points, nil
 }
 
-// Import: DDL → список регионов → дешёвая проверка месяца по РФ → (no-op | полная панель) →
-// батч → производные. Возвращаемое число на no-op-пути — число точек РФ, как у шаблона
-// (PublicationPreflight возвращает points известной версии).
+// Import: DDL → панель; недоступность источника (WAF/антибот) при уже наполненной таблице —
+// пропуск обновления с предупреждением (domrfSkipUnavailable), а не сбой шага.
 func (s *domrfPriceIndex) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
 	if err = conn.Exec(ctx, domrfPriceIndexDdl); err != nil {
 		return count, err
 	}
+	count, err = s.importPanel(ctx, conn)
+	return count, domrfSkipUnavailable(ctx, conn, domrfPriceIndexTable, err)
+}
+
+// importPanel: список регионов → дешёвая проверка месяца по РФ → (no-op | полная панель) → батч →
+// производные. Возвращаемое число на no-op-пути — число точек РФ, как у шаблона
+// (PublicationPreflight возвращает points известной версии).
+func (s *domrfPriceIndex) importPanel(ctx context.Context, conn driver.Conn) (count int64, err error) {
 	regions, err := domrfPriceIndexRegions()
 	if err != nil {
 		return count, fmt.Errorf("%s: %w", domrfPriceIndexTable, err)
