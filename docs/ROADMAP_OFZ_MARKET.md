@@ -347,7 +347,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P0 |
 | Зависит от | `ofz-market/1.11` (PR #636, merged) |
 | Issue | [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
-| Статус | ⏳ In Progress |
+| Статус | 🔶 In Review — PR открыт |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-14-bond-yield-sql-calculator-design.md), [plan](superpowers/plans/2026-12-14-bond-yield-sql-calculator.md) |
 
@@ -443,6 +443,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.5` | 🔶 In Review: живая приёмка 2026-10-30 — `transaq_trades` 7 362 строки (TQBR 44 кода IMOEX + TQOB 39 ОФЗ), `transaq_net_flows` 263 бакета 10:53–10:56 МСК, контроль по лотам сходится (605 206 B / 518 637 S / 9 463 сделки), повтор заменяет бакеты (`loaded_at` растёт, дублей ключа нет), `mcp-check` — 4 проверки transaq зелёные |
 | `ofz-market/1.6` | 🔶 In Review: дашборд `transaq-trades` собран кодом (5 панелей в 2 рядах), артефакт `dashboard/transaq-trades.json`; приёмка — этим PR |
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
-| `ofz-market/1.12` | ⏳ In Progress — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
+| `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
