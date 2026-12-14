@@ -167,10 +167,10 @@ GROUP BY calculation_status, liquidity_status, rating_status
 ORDER BY count() DESC`
 
 const bcContextSQL = `SELECT
-    (SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'cbr_key_rate') AS "Ключевая ставка, %",
-    (SELECT argMax(ofz_1y, date) FROM v_ofz_signal) AS "ОФЗ 1г, %",
-    (SELECT argMax(ofz_10y, date) FROM v_ofz_signal) AS "ОФЗ 10л, %",
-    (SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'от 181 дня до 1 года') AS "Вклад 1г, %"
+    round((SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'cbr_key_rate'), 2) AS "Ключевая ставка, %",
+    round((SELECT argMax(ofz_1y, date) FROM v_ofz_signal), 2) AS "ОФЗ 1г, %",
+    round((SELECT argMax(ofz_10y, date) FROM v_ofz_signal), 2) AS "ОФЗ 10л, %",
+    round((SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'от 181 дня до 1 года'), 2) AS "Вклад 1г, %"
 FROM v_cbr_macro
 WHERE series = 'cbr_key_rate'
 ORDER BY date DESC

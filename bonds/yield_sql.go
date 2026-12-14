@@ -270,71 +270,59 @@ m7 AS (
               coupon_rate / clean_price * 100, CAST(NULL AS Nullable(Float64))) AS current_yield
     FROM m6
 ),
-gap_rows AS (
-    SELECT secid, 'maturity' AS hkind, settle_date, r, maturity_date AS h,
-           arrayFilter(x -> x.2 = 'coupon' AND x.1 <= maturity_date, r) AS cp
-    FROM m7 WHERE maturity_date != toDate(0)
-    UNION ALL
-    SELECT secid, 'put', settle_date, r, put_date,
-           arrayFilter(x -> x.2 = 'coupon' AND x.1 <= put_date, r)
-    FROM m7 WHERE has_put
-    UNION ALL
-    SELECT secid, 'call', settle_date, r, call_date,
-           arrayFilter(x -> x.2 = 'coupon' AND x.1 <= call_date, r)
-    FROM m7 WHERE has_call
-),
-gap1 AS (
+-- Проверка разрывов графика к каждому горизонту (погашение, put, call) —
+-- массивами внутри строки, без объединения веток и обратного JOIN: ClickHouse
+-- подставляет CTE заново при каждом упоминании, и ветвление пересчитывало всю
+-- цепочку со сканом transaq_trades десятки раз (живые данные staging: 17 с
+-- против ~1 с у линейной цепочки).
+g1 AS (
     SELECT *,
-           length(cp) AS n,
-           arrayElement(cp, if(length(cp) > 0, length(cp), 1)) AS last_c,
-           arrayElement(cp, if(length(cp) > 1, length(cp) - 1, 1)) AS prev_c
-    FROM gap_rows
+           [maturity_date, put_date, call_date] AS gap_h,
+           arrayMap(h -> arrayFilter(x -> x.2 = 'coupon' AND x.1 <= h, r), [maturity_date, put_date, call_date]) AS gap_cp
+    FROM m7
 ),
-gap2 AS (
+g2 AS (
     SELECT *,
-           if(n > 0,
-              if(tupleElement(last_c, 5) != toDate(0) AND tupleElement(last_c, 1) > tupleElement(last_c, 5),
-                 dateDiff('day', tupleElement(last_c, 5), tupleElement(last_c, 1)),
-                 if(n >= 2, dateDiff('day', tupleElement(prev_c, 1), tupleElement(last_c, 1)), 0)),
-              0) AS period
-    FROM gap1
+           arrayMap(c -> arrayElement(c, if(length(c) > 0, length(c), 1)), gap_cp) AS gap_last,
+           arrayMap(c -> arrayElement(c, if(length(c) > 1, length(c) - 1, 1)), gap_cp) AS gap_prev
+    FROM g1
 ),
-gap3 AS (
+g3 AS (
     SELECT *,
-           if(period <= 0, '',
-              if(arrayExists(i -> tupleElement(arrayElement(cp, i + 1), 1) > settle_date
-                              AND dateDiff('day', tupleElement(arrayElement(cp, i), 1),
-                                           tupleElement(arrayElement(cp, i + 1), 1)) > intDiv(period * 3, 2),
-                            range(1, n)), 'missing_schedule',
-                 if(
-                    (if(length(arrayMap(x -> x.1, arrayFilter(x -> x.2 IN ('amortization', 'maturity')
-                                                                    AND x.1 > tupleElement(last_c, 1) AND x.1 <= h, r))) > 0,
-                        arrayMin(arrayMap(x -> x.1, arrayFilter(x -> x.2 IN ('amortization', 'maturity')
-                                                                 AND x.1 > tupleElement(last_c, 1) AND x.1 <= h, r))),
-                        h) > tupleElement(last_c, 1))
-                    AND dateDiff('day', tupleElement(last_c, 1),
-                        if(length(arrayMap(x -> x.1, arrayFilter(x -> x.2 IN ('amortization', 'maturity')
-                                                                    AND x.1 > tupleElement(last_c, 1) AND x.1 <= h, r))) > 0,
-                           arrayMin(arrayMap(x -> x.1, arrayFilter(x -> x.2 IN ('amortization', 'maturity')
-                                                                   AND x.1 > tupleElement(last_c, 1) AND x.1 <= h, r))),
-                           h)) > intDiv(period * 3, 2),
-                    'missing_schedule', ''))) AS gap
-    FROM gap2
+           arrayMap((c, lc, pc) -> if(length(c) > 0,
+                        if(tupleElement(lc, 5) != toDate(0) AND tupleElement(lc, 1) > tupleElement(lc, 5),
+                           dateDiff('day', tupleElement(lc, 5), tupleElement(lc, 1)),
+                           if(length(c) >= 2, dateDiff('day', tupleElement(pc, 1), tupleElement(lc, 1)), 0)),
+                        0),
+                    gap_cp, gap_last, gap_prev) AS gap_period,
+           arrayMap((h, lc) -> if(arrayExists(x -> x.2 IN ('amortization', 'maturity')
+                                                   AND x.1 > tupleElement(lc, 1) AND x.1 <= h, r),
+                                  arrayMin(arrayMap(x -> x.1, arrayFilter(x -> x.2 IN ('amortization', 'maturity')
+                                                                           AND x.1 > tupleElement(lc, 1) AND x.1 <= h, r))),
+                                  h),
+                    gap_h, gap_last) AS gap_end
+    FROM g2
 ),
-gaps AS (
-    SELECT secid,
-           maxIf(gap, hkind = 'maturity') AS gap_m,
-           maxIf(gap, hkind = 'put') AS gap_p,
-           maxIf(gap, hkind = 'call') AS gap_c
-    FROM gap3
-    GROUP BY secid
+g4 AS (
+    SELECT *,
+           arrayMap((c, lc, p, e) -> if(p <= 0, '',
+                        if(arrayExists(i -> tupleElement(c[i + 1], 1) > settle_date
+                                            AND dateDiff('day', tupleElement(c[i], 1), tupleElement(c[i + 1], 1)) > intDiv(p * 3, 2),
+                                       range(1, length(c))), 'missing_schedule',
+                           if(e > tupleElement(lc, 1) AND dateDiff('day', tupleElement(lc, 1), e) > intDiv(p * 3, 2),
+                              'missing_schedule', ''))),
+                    gap_cp, gap_last, gap_period, gap_end) AS gap_arr
+    FROM g3
 ),
 m8 AS (
-    SELECT m7.*, gaps.gap_m, gaps.gap_p, gaps.gap_c,
+    SELECT *,
+           if(maturity_date != toDate(0), gap_arr[1], '') AS gap_m,
+           if(has_put, gap_arr[2], '') AS gap_p,
+           if(has_call, gap_arr[3], '') AS gap_c,
            toUInt8(maturity_date != toDate(0) AND arrayExists(d -> d <= maturity_date, unknown_coupon_dates)) AS maturity_unknown,
            toUInt8(has_put AND arrayExists(d -> d <= put_date, unknown_coupon_dates)) AS put_unknown,
            toUInt8(has_call AND arrayExists(d -> d <= call_date, unknown_coupon_dates)) AS call_unknown
-    FROM m7 LEFT JOIN gaps ON gaps.secid = m7.secid
+    FROM g4
 ),
 m9 AS (
     SELECT *,
@@ -384,92 +372,78 @@ m12 AS (
               CAST([] AS Array(Float64))) AS call_famts
     FROM m11
 ),
-scenarios_base AS (
-    SELECT secid, settle_date, 'maturity' AS hkind, maturity_date AS ydate, fdates, famts, dirty_pct
-    FROM m12 WHERE base_ready = 1 AND maturity_ok = 1
-    UNION ALL
-    SELECT secid, settle_date, 'put', put_date, put_fdates, put_famts, dirty_pct
-    FROM m12 WHERE base_ready = 1 AND put_ok = 1
-    UNION ALL
-    SELECT secid, settle_date, 'call', call_date, call_fdates, call_famts, dirty_pct
-    FROM m12 WHERE base_ready = 1 AND call_ok = 1
-),
-scenarios AS (
-    SELECT secid, settle_date, hkind, 'clean' AS basis, ydate, fdates, famts, dirty_pct
-    FROM scenarios_base
-    UNION ALL
-    SELECT b.secid, b.settle_date, b.hkind, 'ask', b.ydate, b.fdates, b.famts,
-           (m.ask * m.face_value / 100 + m.accrued) / m.face_value * 100
-    FROM scenarios_base b
-    INNER JOIN m12 m ON m.secid = b.secid
-    WHERE m.ask IS NOT NULL AND m.ask > 0 AND m.accrued_ok = 1 AND m.face_value > 0
-),
-sy AS (
-    SELECT secid, hkind, basis, ydate, fdates, famts,
-           ifNull(dirty_pct, toFloat64(0)) AS dirty_pct,
-           arrayMap(d -> toFloat64(dateDiff('day', settle_date, d)) / 365.0, fdates) AS years
-    FROM scenarios
-),
-ycalc AS (
+-- Шесть сценариев доходности (погашение/put/call × clean/ask) — массивом в
+-- строке; бисекция arrayFold по каждому сценарию. Цепочка CTE линейна.
+s1 AS (
     SELECT *,
-           if(length(famts) > 0 AND dirty_pct > 0 AND isFinite(dirty_pct)
-              AND arraySum(arrayMap((y, a) -> a / pow(1 + (-0.99), y), years, famts)) > dirty_pct,
-              arrayFold(
-                  (acc, i) -> if(
-                      arraySum(arrayMap((y, a) -> a / pow(1 + (acc[1] + acc[2]) / 2, y), years, famts)) - dirty_pct > 0,
-                      [(acc[1] + acc[2]) / 2, acc[2]],
-                      [acc[1], (acc[1] + acc[2]) / 2]
-                  ),
-                  range(60), [-0.99, 1e9]
-              ), [-1.0, -1.0]) AS bracket
-    FROM sy
+           arrayMap(ds -> arrayMap(d -> toFloat64(dateDiff('day', settle_date, d)) / 365.0, ds),
+                    [fdates, put_fdates, call_fdates]) AS sc_years,
+           ifNull(dirty_pct, toFloat64(0)) AS sc_dirty_clean,
+           toUInt8(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0) AS sc_ask_ok,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0,
+              (assumeNotNull(ask) * face_value / 100 + accrued) / face_value * 100, toFloat64(0)) AS sc_dirty_ask
+    FROM m12
 ),
-ycalc2 AS (
+s2 AS (
     SELECT *,
-           if(length(famts) > 0 AND dirty_pct > 0
-              AND NOT (bracket[1] = -1.0 AND bracket[2] = -1.0)
-              AND isFinite(((bracket[1] + bracket[2]) / 2) * 100)
-              AND abs(arraySum(arrayMap((y, a) -> a / pow(1 + ((bracket[1] + bracket[2]) / 2), y), years, famts)) - dirty_pct)
-                  <= 1e-6 * greatest(1.0, dirty_pct),
-              ((bracket[1] + bracket[2]) / 2) * 100, CAST(NULL AS Nullable(Float64))) AS yield_pct
-    FROM ycalc
+           [toUInt8(base_ready = 1 AND maturity_ok = 1), toUInt8(base_ready = 1 AND put_ok = 1),
+            toUInt8(base_ready = 1 AND call_ok = 1)] AS sc_ok3
+    FROM s1
 ),
-ycalc3 AS (
+s2b AS (
+    -- Невалидный сценарий получает пустые потоки: бисекция по нему не идёт
+    -- (range(0)), иначе 60 итераций считались бы для каждой строки без цены.
     SELECT *,
-           if(yield_pct IS NOT NULL AND length(famts) > 0,
-              arraySum(arrayMap((y, a) -> a / pow(1 + assumeNotNull(yield_pct) / 100, y), years, famts)),
-              CAST(NULL AS Nullable(Float64))) AS pv_sum
-    FROM ycalc2
+           arrayMap(k -> if(sc_ok3[((k - 1) % 3) + 1] = 1 AND (k <= 3 OR sc_ask_ok = 1),
+                            (sc_years[((k - 1) % 3) + 1], [famts, put_famts, call_famts][((k - 1) % 3) + 1],
+                             if(k <= 3, sc_dirty_clean, sc_dirty_ask), toUInt8(1)),
+                            (CAST([] AS Array(Float64)), CAST([] AS Array(Float64)), toFloat64(0), toUInt8(0))),
+                    range(1, 7)) AS sc
+    FROM s2
 ),
-ydur AS (
+s3 AS (
     SELECT *,
-           if(yield_pct IS NOT NULL AND pv_sum IS NOT NULL AND pv_sum > 0,
-              arraySum(arrayMap((y, a) -> y * a / pow(1 + assumeNotNull(yield_pct) / 100, y), years, famts)) / assumeNotNull(pv_sum),
-              CAST(NULL AS Nullable(Float64))) AS duration
-    FROM ycalc3
+           arrayMap(s -> if(s.4 = 1 AND length(s.2) > 0 AND s.3 > 0 AND isFinite(s.3)
+                             AND arraySum(arrayMap((y, a) -> a / pow(1 + (-0.99), y), s.1, s.2)) > s.3,
+                             arrayFold(
+                                 (acc, i) -> if(
+                                     arraySum(arrayMap((y, a) -> a / pow(1 + (acc[1] + acc[2]) / 2, y), s.1, s.2)) - s.3 > 0,
+                                     [(acc[1] + acc[2]) / 2, acc[2]],
+                                     [acc[1], (acc[1] + acc[2]) / 2]
+                                 ),
+                                 range(if(s.4 = 1, 60, 0)), [-0.99, 1e9]),
+                             [-1.0, -1.0]),
+                    sc) AS sc_bracket
+    FROM s2b
 ),
-piv AS (
-    SELECT secid,
-           maxIf(yield_pct, basis = 'clean' AND hkind = 'maturity') AS ytm,
-           maxIf(yield_pct, basis = 'clean' AND hkind = 'put') AS ytp,
-           maxIf(yield_pct, basis = 'clean' AND hkind = 'call') AS ytc,
-           maxIf(duration, basis = 'clean' AND hkind = 'maturity') AS dur_m,
-           maxIf(duration, basis = 'clean' AND hkind = 'put') AS dur_p,
-           maxIf(yield_pct, basis = 'ask' AND hkind = 'maturity') AS buy_ytm,
-           maxIf(yield_pct, basis = 'ask' AND hkind = 'put') AS buy_ytp,
-           maxIf(yield_pct, basis = 'ask' AND hkind = 'call') AS buy_ytc,
-           maxIf(duration, basis = 'ask' AND hkind = 'maturity') AS buy_dur_m,
-           maxIf(duration, basis = 'ask' AND hkind = 'put') AS buy_dur_p
-    FROM ydur
-    GROUP BY secid
+s4 AS (
+    SELECT *,
+           arrayMap((s, b) -> if(s.4 = 1 AND length(s.2) > 0 AND s.3 > 0
+                                  AND NOT (b[1] = -1.0 AND b[2] = -1.0)
+                                  AND isFinite(((b[1] + b[2]) / 2) * 100)
+                                  AND abs(arraySum(arrayMap((y, a) -> a / pow(1 + ((b[1] + b[2]) / 2), y), s.1, s.2)) - s.3)
+                                      <= 1e-6 * greatest(1.0, s.3),
+                                  toNullable(((b[1] + b[2]) / 2) * 100), CAST(NULL AS Nullable(Float64))),
+                    sc, sc_bracket) AS sc_yield
+    FROM s3
+),
+s5 AS (
+    SELECT *,
+           arrayMap((s, yv) -> if(yv IS NULL, CAST(NULL AS Nullable(Float64)),
+                        if(arraySum(arrayMap((y, a) -> a / pow(1 + assumeNotNull(yv) / 100, y), s.1, s.2)) > 0,
+                           toNullable(arraySum(arrayMap((y, a) -> y * a / pow(1 + assumeNotNull(yv) / 100, y), s.1, s.2))
+                                      / arraySum(arrayMap((y, a) -> a / pow(1 + assumeNotNull(yv) / 100, y), s.1, s.2))),
+                           CAST(NULL AS Nullable(Float64)))),
+                    sc, sc_yield) AS sc_duration
+    FROM s4
 ),
 j AS (
-    SELECT m12.*,
-           piv.ytm AS ytm, piv.ytp AS ytp, piv.ytc AS ytc,
-           piv.dur_m AS dur_m, piv.dur_p AS dur_p,
-           piv.buy_ytm AS buy_ytm, piv.buy_ytp AS buy_ytp, piv.buy_ytc AS buy_ytc,
-           piv.buy_dur_m AS buy_dur_m, piv.buy_dur_p AS buy_dur_p
-    FROM m12 LEFT JOIN piv ON piv.secid = m12.secid
+    SELECT *,
+           sc_yield[1] AS ytm, sc_yield[2] AS ytp, sc_yield[3] AS ytc,
+           sc_duration[1] AS dur_m, sc_duration[2] AS dur_p,
+           sc_yield[4] AS buy_ytm, sc_yield[5] AS buy_ytp, sc_yield[6] AS buy_ytc,
+           sc_duration[4] AS buy_dur_m, sc_duration[5] AS buy_dur_p
+    FROM s5
 ),
 j2 AS (
     SELECT *,

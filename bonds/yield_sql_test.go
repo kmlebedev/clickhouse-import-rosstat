@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true, true)
 	for _, want := range []string{
 		"toDate('2026-12-14')",
-		"arrayFold", "range(60)", "isFinite", "pow(1 +",
+		"arrayFold", "range(if(s.4 = 1, 60, 0))", "isFinite", "pow(1 +",
 		"groupArray", "arraySort",
 		"missing_schedule", "unknown_coupon", "missing_accrued", "no_solution",
 		"unsupported_perpetual", "no_price",
@@ -27,6 +28,33 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 	} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("SQL query does not contain %q", want)
+		}
+	}
+}
+
+// ClickHouse подставляет CTE заново при каждом упоминании. Ветвление
+// (UNION ALL по горизонтам + обратный JOIN к m12/m7) пересчитывало цепочку
+// вместе со сканом transaq_trades FINAL десятки раз: на живых данных staging
+// 17 с на 26.11 и таймаут 300 с на 26.2; линейная цепочка — ~1 с. Каждая CTE
+// читается ровно один раз.
+func TestBondYieldCalcQueryLinearCTEChain(t *testing.T) {
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true, true)
+	if strings.Contains(q, "UNION ALL") {
+		t.Fatal("calc SQL must not branch with UNION ALL")
+	}
+	ctes := regexp.MustCompile(`(?m)^([a-z0-9_]+) AS \($`).FindAllStringSubmatch(q, -1)
+	if len(ctes) < 10 {
+		t.Fatalf("calc SQL CTE parse found %d CTEs, want the full chain", len(ctes))
+	}
+	for _, m := range ctes {
+		cte := m[1]
+		if cte == "params" {
+			continue
+		}
+		refs := strings.Count(q, "FROM "+cte+"\n") + strings.Count(q, "FROM "+cte+" ") +
+			strings.Count(q, "JOIN "+cte+" ")
+		if refs != 1 {
+			t.Fatalf("CTE %s referenced %d times, want 1", cte, refs)
 		}
 	}
 }
