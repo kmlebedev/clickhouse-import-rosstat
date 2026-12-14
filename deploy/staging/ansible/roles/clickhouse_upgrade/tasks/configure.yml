@@ -1,0 +1,40 @@
+---
+- name: Ensure ClickHouse users.d directory exists
+  ansible.builtin.file:
+    path: "{{ clickhouse_config_dir }}/users.d"
+    state: directory
+    owner: clickhouse
+    group: clickhouse
+
+- name: Enable materialized CTEs in default profile
+  ansible.builtin.template:
+    src: materialized_cte.xml.j2
+    dest: "{{ clickhouse_config_dir }}/users.d/zz-materialized-cte.xml"
+    owner: clickhouse
+    group: clickhouse
+    mode: "0644"
+  when: clickhouse_enable_materialized_cte | bool
+
+- name: Remove materialized CTE profile when disabled
+  ansible.builtin.file:
+    path: "{{ clickhouse_config_dir }}/users.d/zz-materialized-cte.xml"
+    state: absent
+  when: not (clickhouse_enable_materialized_cte | bool)
+
+- name: Record current timestamp for verification log window
+  ansible.builtin.command:
+    argv:
+      - date
+      - +%s
+  register: clickhouse_configure_epoch
+  changed_when: false
+
+- name: Save verification log window start
+  ansible.builtin.set_fact:
+    clickhouse_verify_start_epoch: "{{ clickhouse_upgrade_start_epoch | default(clickhouse_configure_epoch.stdout | trim) }}"
+
+- name: Ensure ClickHouse service is started and enabled
+  ansible.builtin.systemd:
+    name: "{{ clickhouse_service }}"
+    state: started
+    enabled: true

@@ -96,12 +96,16 @@ MCP_CERT_EMAIL   ?=
 MCP_SMOKE_CURL   := --resolve $(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT):127.0.0.1
 STAGING_DAGU_BASE ?= deploy/staging/dagu-base.yaml
 DAGU_VERSION     ?= v2.18.2
+# Ansible-обновление ClickHouse на staging (см. deploy/staging/ansible/README.md).
+ANSIBLE_PLAYBOOK ?= ansible-playbook
+CLICKHOUSE_UPGRADE_PLAYBOOK := deploy/staging/ansible/clickhouse-upgrade.yml
+ANSIBLE_ARGS ?=
 
 # Docs-портал GitHub Pages: версия mkdocs-material общая с .github/workflows/pages.yml.
 MKDOCS_VERSION ?= 9.7.7
 MKDOCS := uv run --with mkdocs-material==$(MKDOCS_VERSION) --python 3.12 mkdocs
 
-.PHONY: BINARY BUILD_DIR TARGET CH_DATA CH_PID CH_LOG GF_PREFIX GF_PID GF_LOG GF_PLUGINS DASHBOARDS MCP_CMD MCP_PUBLIC_URL MCP_SMOKE_CURL MKDOCS all lint fmt vet test build run ch-up ch-down ch-status ch-sql dev-check env-check STATS_key_rate_sources STATS_gold_thesis_sources STATS_rosstat_sources import mp-llm-eval archive-registry archive-list archive-restore build-ingest run-ingest mcp-run mcp-user edisclosure-login edisclosure-collect mcp-check grafana-mcp-run grafana-mcp-check mcp-auth-test staging-precheck deploy-staging-binary deps clean DAGU_URL deploy-staging-dagu-base deploy-staging-dagu deploy-staging-mcp deploy-staging-mcp-grafana deploy-staging-mlflow deploy-staging-data deploy deploy-staging deploy-staging-preflight deploy-staging-mcp-cert deploy-staging-smoke deploy-staging-notify-test upgrade-staging mcp-user-staging grafana-build grafana-validate grafana-up grafana-down grafana-deploy-test grafana-check grafana-test-token grafana-provision-staging grafana-provision-alerting-staging grafana-deploy-staging info docs-check docs-build docs-serve graphify-update
+.PHONY: BINARY BUILD_DIR TARGET CH_DATA CH_PID CH_LOG GF_PREFIX GF_PID GF_LOG GF_PLUGINS DASHBOARDS MCP_CMD MCP_PUBLIC_URL MCP_SMOKE_CURL MKDOCS all lint fmt vet test build run ch-up ch-down ch-status ch-sql dev-check env-check STATS_key_rate_sources STATS_gold_thesis_sources STATS_rosstat_sources import mp-llm-eval archive-registry archive-list archive-restore build-ingest run-ingest mcp-run mcp-user edisclosure-login edisclosure-collect mcp-check grafana-mcp-run grafana-mcp-check mcp-auth-test staging-precheck deploy-staging-binary deps clean DAGU_URL deploy-staging-dagu-base deploy-staging-dagu deploy-staging-mcp deploy-staging-mcp-grafana deploy-staging-mlflow deploy-staging-data deploy deploy-staging deploy-staging-preflight deploy-staging-mcp-cert deploy-staging-smoke deploy-staging-notify-test upgrade-staging deploy-staging-clickhouse mcp-user-staging grafana-build grafana-validate grafana-up grafana-down grafana-deploy-test grafana-check grafana-test-token grafana-provision-staging grafana-provision-alerting-staging grafana-deploy-staging info docs-check docs-build docs-serve graphify-update
 
 all: lint test build build-ingest
 
@@ -703,6 +707,15 @@ deploy-staging-notify-test: staging-precheck
 # stop → `mlflow db upgrade` → start (deploy/staging/README.md, «MLflow на staging»):
 # новая версия на непромигрированной SQLite не поднимется, а `db upgrade` под живым
 # сервером трогает БД, которой владеет процесс (SQLite — один писатель).
+# Обновление ClickHouse на staging через Ansible: офлайн-бэкап данных, точные версии пакетов,
+# автоматический откат при ошибке (подробности — deploy/staging/ansible/README.md).
+deploy-staging-clickhouse: staging-precheck
+	@command -v $(ANSIBLE_PLAYBOOK) >/dev/null 2>&1 || { \
+		echo "нет $(ANSIBLE_PLAYBOOK); задайте ANSIBLE_PLAYBOOK=/path/to/ansible-playbook"; exit 1; }
+	ANSIBLE_CONFIG=deploy/staging/ansible/ansible.cfg $(ANSIBLE_PLAYBOOK) \
+		-i deploy/staging/ansible/inventory.yml $(CLICKHOUSE_UPGRADE_PLAYBOOK) \
+		-e ansible_host=$(STAGING_HOST) $(ANSIBLE_ARGS)
+
 upgrade-staging: deploy-staging-dagu deploy-staging-mcp deploy-staging-mcp-grafana deploy-staging-mlflow
 	@echo "⚠️  MLflow: смена версии — только stop → mlflow db upgrade → start (deploy/staging/README.md); upgrade-staging версию не мигрирует"
 	ssh $(STAGING_HOST) 'systemctl restart dagu mcp-clickhouse mcp-grafana mlflow'

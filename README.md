@@ -170,6 +170,7 @@ ClickHouse — аналитическая реплика MLflow: run'ы эксп
 | `make grafana-mcp-check` | MCP Grafana end-to-end |
 | `make graphify-update` | обновление графового индекса graphify (`graphify-out/`) после влива PR в main; code-only, без LLM |
 | `make deploy` / `make deploy-staging` | деплой на staging: бинарник, dagu, mcp-clickhouse, mcp-grafana, mlflow |
+| `make deploy-staging-clickhouse` | Ansible-обновление ClickHouse на staging (версия в `deploy/staging/ansible/roles/clickhouse_upgrade/defaults/main.yml`; офлайн-бэкап, проверка, откат) |
 
 Модели, бэктесты, gate, MLflow-клиент и live-проверки живут в отдельном репозитории [`kmlebedev/bi-ml-models`](https://github.com/kmlebedev/bi-ml-models): `make cpi-nowcast`, `make key-rate-model`, `make key-rate-forecast-log`, `make ml-gate`, `make ml-live-check`, `make mlflow-*`, `make cb-comp-*`, `make ppi-*`, `make ppi-sa-*`. Здесь остаются ingest-endpoint `forecast_log`, схема `ml_runs`/`ml_predictions`, витрины `v_ml_*`, резолвер `forecast_resolve` и staging-сервис MLflow.
 

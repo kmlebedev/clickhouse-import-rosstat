@@ -5,7 +5,8 @@
 `mcp-clickhouse` (HTTPS `:8443`, read-only, Google OAuth + email allowlist), MCP-сервер
 `mcp-grafana` (loopback `127.0.0.1:8000`, read-only, Admin-токен) и MLflow (SQLite + локальные
 артефакты). ClickHouse на хосте
-**не трогается**; у Grafana — только
+обычным деплоем **не трогается** — обновляется отдельной целью `make deploy-staging-clickhouse`
+(Ansible, см. `deploy/staging/ansible/README.md`); у Grafana — только
 файл провижининга датасорса для дашбордов `gold-thesis` и `key-rate-publications` (раздел
 [«Grafana на staging»](#grafana-на-staging-датасорс-провижининг-и-деплой-дашбордов)),
 сам сервис не перезапускается.
@@ -146,7 +147,28 @@ README репозитория).
 make upgrade-staging     # dagu, mcp-clickhouse и mlflow, до версий из репозитория
 ```
 
-`apt upgrade` сюда **не входит**: ClickHouse (данные) и Grafana обновляются вручную.
+`apt upgrade` сюда **не входит**: ClickHouse (данные) обновляется отдельной целью
+`make deploy-staging-clickhouse` (см. ниже), Grafana — вручную.
+
+### Обновление ClickHouse (Ansible)
+
+Playbook `deploy/staging/ansible/clickhouse-upgrade.yml` (цель `make deploy-staging-clickhouse`)
+обновляет ClickHouse на staging до версии из `deploy/staging/ansible/roles/clickhouse_upgrade/defaults/main.yml`
+(сейчас **26.11.19.9**; материализованные CTE `WITH … AS MATERIALIZED` появились в 26.3 и в
+26.11 требуют `enable_materialized_cte=1`, который playbook включает в профиле `default` через
+`users.d/zz-materialized-cte.xml`).
+
+Перед установкой playbook останавливает `dagu` и делает офлайн-бэкап при остановленном
+`clickhouse-server`: `rsync -aHAX --numeric-ids` без пересжатия данных (они уже сжаты ClickHouse) в
+`/var/backups/clickhouse/<версия>-<UTC-метка>/` вместе с конфигом и старыми `.deb`. Сервер
+недоступен на время копирования ~54 ГБ данных, `dagu` возвращается после проверки или отката.
+После запуска playbook проверяет версию, настройку `enable_materialized_cte=1`, ошибки в
+journald и `/var/log/clickhouse-server/clickhouse-server.err.log`, отсутствие пропавших таблиц
+(суммарное число строк активных частей выводится информационно), дымовой запрос
+материализованного CTE.
+При ошибке установки/проверки автоматически восстанавливает конфиг, данные и пакеты из бэкапа.
+Бэкап остаётся на хосте до ручной очистки. Подробности, ручной откат и команды — в
+`deploy/staging/ansible/README.md`.
 
 ## Проверка
 

@@ -1,0 +1,17 @@
+---
+clickhouse_target_version: "26.11.19.9"
+clickhouse_packages:
+  - clickhouse-server
+  - clickhouse-client
+  - clickhouse-common-static
+clickhouse_service: clickhouse-server
+clickhouse_data_dir: /var/lib/clickhouse
+clickhouse_config_dir: /etc/clickhouse-server
+clickhouse_backup_root: /var/backups/clickhouse
+clickhouse_env_file: /etc/clickhouse-import-rosstat.env
+clickhouse_enable_materialized_cte: true
+clickhouse_min_free_extra_bytes: 21474836480
+clickhouse_related_services:
+  - dagu
+  - mcp-clickhouse
+  - mcp-grafana
