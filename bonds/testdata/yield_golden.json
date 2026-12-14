@@ -29,9 +29,47 @@
       "status": "ok",
       "ytm": 10.252157564522879,
       "ytp": null,
+      "ytc": null,
       "ytw": 10.252157564522879,
       "duration": 0.9759853861373986,
       "accrued": 0,
+      "yield_date_type": "maturity"
+    }
+  },
+  {
+    "name": "accrued_mid_period",
+    "secid": "TEST_ACCRUED",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 101,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2025-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "coupon",
+        "date": "2027-01-01",
+        "period_start": "2026-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      }
+    ],
+    "want": {
+      "status": "ok",
+      "ytm": 6.412832660054031,
+      "ytp": null,
+      "ytc": null,
+      "ytw": 6.412832660054031,
+      "duration": 0.9763907422778356,
+      "accrued": 25.205479452054796,
       "yield_date_type": "maturity"
     }
   },
@@ -71,10 +109,53 @@
       "status": "ok",
       "ytm": 11.393429067187308,
       "ytp": 12.598280299773695,
+      "ytc": null,
       "ytw": 11.393429067187308,
       "duration": 0.4958904109589041,
       "accrued": 0,
       "yield_date_type": "put"
+    }
+  },
+  {
+    "name": "call_price_assumed",
+    "secid": "TEST_CALL",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 102,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "coupon",
+        "date": "2027-01-01",
+        "period_start": "2026-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      },
+      {
+        "kind": "call",
+        "date": "2026-07-01",
+        "amount": null
+      }
+    ],
+    "want": {
+      "status": "ok",
+      "ytm": 8.037957795460182,
+      "ytp": null,
+      "ytc": 6.019783781675433,
+      "ytw": 6.019783781675433,
+      "duration": 0.9762182070862737,
+      "accrued": 0,
+      "yield_date_type": "maturity"
     }
   },
   {
@@ -112,6 +193,7 @@
       "status": "ok",
       "ytm": 13.669673665746698,
       "ytp": null,
+      "ytc": null,
       "ytw": 13.669673665746698,
       "duration": 0.7398079529304815,
       "accrued": 0,
@@ -142,6 +224,64 @@
       "status": "unknown_coupon",
       "ytm": null,
       "ytp": null,
+      "ytc": null,
+      "ytw": null,
+      "duration": null,
+      "accrued": null,
+      "yield_date_type": ""
+    }
+  },
+  {
+    "name": "missing_schedule",
+    "secid": "TEST_GAP",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2028-01-01",
+    "clean_price": 100,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2028-01-01",
+        "amount": 1000
+      }
+    ],
+    "want": {
+      "status": "missing_schedule",
+      "ytm": null,
+      "ytp": null,
+      "ytc": null,
+      "ytw": null,
+      "duration": null,
+      "accrued": 0,
+      "yield_date_type": ""
+    }
+  },
+  {
+    "name": "perpetual",
+    "secid": "TEST_PERP",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2100-01-01",
+    "clean_price": 100,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      }
+    ],
+    "want": {
+      "status": "unsupported_perpetual",
+      "ytm": null,
+      "ytp": null,
+      "ytc": null,
       "ytw": null,
       "duration": null,
       "accrued": null,
@@ -172,6 +312,7 @@
       "status": "no_price",
       "ytm": null,
       "ytp": null,
+      "ytc": null,
       "ytw": null,
       "duration": null,
       "accrued": 0,

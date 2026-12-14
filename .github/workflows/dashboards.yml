@@ -76,4 +76,5 @@ jobs:
             dashboard/finance-polyus.json
             dashboard/transaq-trades.json
             dashboard/urals-budget-rule.json
-            dashboard/bond-attractiveness.json dashboard/bond-calculator.json
+            dashboard/bond-attractiveness.json
+            dashboard/bond-calculator.json

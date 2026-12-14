@@ -20,18 +20,18 @@ func TestBondCalculatorPanelsAndVariables(t *testing.T) {
 	if panels := panelsOf(d); len(panels) != 7 {
 		t.Fatalf("panels = %d, want 7", len(panels))
 	}
-	if len(d.Templating.List) < 7 {
+	if len(d.Templating.List) < 8 {
 		t.Fatalf("templating variables = %v", d.Templating)
 	}
 	names := map[string]bool{}
 	for _, v := range d.Templating.List {
-		for _, key := range []string{"budget", "horizon", "class", "credit", "duration", "structure", "quality"} {
+		for _, key := range []string{"budget", "horizon", "class", "currency", "credit", "duration", "structure", "quality"} {
 			if v.Name == key {
 				names[key] = true
 			}
 		}
 	}
-	for _, key := range []string{"budget", "horizon", "class", "credit", "duration", "structure", "quality"} {
+	for _, key := range []string{"budget", "horizon", "class", "currency", "credit", "duration", "structure", "quality"} {
 		if !names[key] {
 			t.Fatalf("variable %q missing", key)
 		}

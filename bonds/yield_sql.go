@@ -31,7 +31,9 @@ func bondSecMetaCTE(has bool) string {
 	return `secmeta AS (
     SELECT trim(TRAILING ' ' FROM replaceAll(seccode, '\x00', '')) AS secid,
            board,
-           anyIf(currency, currency != '') AS currency,
+           anyIf(if(length(upper(trim(TRAILING ' ' FROM replaceAll(currency, '\x00', '')))) = 3,
+                    upper(trim(TRAILING ' ' FROM replaceAll(currency, '\x00', ''))), ''),
+                 currency != '') AS currency,
            max(lotsize) AS lot_size
     FROM transaq_securities FINAL
     WHERE board IN ('TQCB', 'TQOB')
@@ -241,14 +243,19 @@ m5 AS (
 ),
 m6 AS (
     SELECT *,
-           if(accrued_ok = 1, toNullable(accrued), CAST(NULL AS Nullable(Float64))) AS accrued_out,
-           if(accrued_ok = 1 AND clean_price IS NOT NULL AND clean_price > 0,
+           if(accrued_ok = 1 AND face_value > 0 AND principal_missing = 0 AND length(known_flows) > 0 AND has_redemption = 1,
+              toNullable(accrued), CAST(NULL AS Nullable(Float64))) AS accrued_out,
+           if(accrued_ok = 1 AND face_value > 0 AND principal_missing = 0 AND length(known_flows) > 0 AND has_redemption = 1
+              AND clean_price IS NOT NULL AND clean_price > 0,
               toNullable(clean_price * face_value / 100 + accrued), CAST(NULL AS Nullable(Float64))) AS dirty_out,
-           if(accrued_ok = 1 AND clean_price IS NOT NULL AND clean_price > 0,
+           if(accrued_ok = 1 AND face_value > 0 AND principal_missing = 0 AND length(known_flows) > 0 AND has_redemption = 1
+              AND clean_price IS NOT NULL AND clean_price > 0,
               (clean_price * face_value / 100 + accrued) / face_value * 100, CAST(NULL AS Nullable(Float64))) AS dirty_pct,
-           if(accrued_ok = 1 AND clean_price IS NOT NULL AND clean_price > 0 AND face_value > 0 AND length(known_flows) > 0
-              AND has_redemption, 1, 0) AS base_ready,
-           if(next_c.3 > 0 AND period_days > 0 AND face_value > 0,
+           if(accrued_ok = 1 AND clean_price IS NOT NULL AND clean_price > 0 AND face_value > 0 AND principal_missing = 0
+              AND length(known_flows) > 0 AND has_redemption = 1, 1, 0) AS base_ready,
+           if(next_c.3 > 0 AND period_days > 0 AND face_value > 0 AND principal_missing = 0
+              AND length(known_flows) > 0 AND has_redemption = 1 AND accrued_ok = 1
+              AND clean_price IS NOT NULL AND clean_price > 0,
               next_c.3 * 365 / period_days / face_value * 100, CAST(NULL AS Nullable(Float64))) AS coupon_rate,
            if(clean_price IS NOT NULL AND clean_price > 0 AND price_source = 'transaq_trade', 'traded',
               if(clean_price IS NOT NULL AND clean_price > 0 AND price_source = 'transaq_quote', 'quoted',
@@ -406,7 +413,8 @@ sy AS (
 ),
 ycalc AS (
     SELECT *,
-           if(length(famts) > 0 AND dirty_pct > 0 AND isFinite(dirty_pct),
+           if(length(famts) > 0 AND dirty_pct > 0 AND isFinite(dirty_pct)
+              AND arraySum(arrayMap((y, a) -> a / pow(1 + (-0.99), y), years, famts)) > dirty_pct,
               arrayFold(
                   (acc, i) -> if(
                       arraySum(arrayMap((y, a) -> a / pow(1 + (acc[1] + acc[2]) / 2, y), years, famts)) - dirty_pct > 0,
@@ -419,7 +427,11 @@ ycalc AS (
 ),
 ycalc2 AS (
     SELECT *,
-           if(length(famts) > 0 AND dirty_pct > 0 AND isFinite(((bracket[1] + bracket[2]) / 2) * 100),
+           if(length(famts) > 0 AND dirty_pct > 0
+              AND NOT (bracket[1] = -1.0 AND bracket[2] = -1.0)
+              AND isFinite(((bracket[1] + bracket[2]) / 2) * 100)
+              AND abs(arraySum(arrayMap((y, a) -> a / pow(1 + ((bracket[1] + bracket[2]) / 2), y), years, famts)) - dirty_pct)
+                  <= 1e-6 * greatest(1.0, dirty_pct),
               ((bracket[1] + bracket[2]) / 2) * 100, CAST(NULL AS Nullable(Float64))) AS yield_pct
     FROM ycalc
 ),
@@ -464,7 +476,7 @@ j2 AS (
     SELECT *,
            if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0,
               'ask', concat('clean_price:', price_source)) AS buy_price_source,
-           if(ask IS NOT NULL AND ask > 0, ask, clean_price) AS buy_price,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0, ask, clean_price) AS buy_price,
            if(ytm IS NULL, ytc, if(ytc IS NULL, ytm, least(ytm, ytc))) AS ytw,
            if(buy_ytm IS NULL, buy_ytc, if(buy_ytc IS NULL, buy_ytm, least(buy_ytm, buy_ytc))) AS buy_ytw,
            if(ytp IS NOT NULL, ytp, ytm) AS chosen_yield,
@@ -506,11 +518,22 @@ j4 AS (
               if(ytp IS NOT NULL, put_date, if(ytm IS NOT NULL, maturity_date, toDate(0)))) AS final_buy_date
     FROM j3
 ),
+j5 AS (
+    SELECT *,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_ytm IS NOT NULL, buy_ytm, ytm) AS out_buy_ytm,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_ytp IS NOT NULL, buy_ytp, ytp) AS out_buy_ytp,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_ytc IS NOT NULL, buy_ytc, ytc) AS out_buy_ytc,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_ytw IS NOT NULL, buy_ytw, ytw) AS out_buy_ytw,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_chosen_yield IS NOT NULL, buy_chosen_yield, chosen_yield) AS out_buy_yield,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_chosen_duration IS NOT NULL, buy_chosen_duration, chosen_duration) AS out_buy_duration,
+           if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_modified_duration IS NOT NULL, buy_modified_duration, modified_duration) AS out_buy_modified
+    FROM j4
+),
 flags AS (
     SELECT *,
            arrayFilter(x -> x != '', [
-               if(chosen_yield > 40, 'high_yield_gt_40', ''),
                if(chosen_yield > 80, 'very_high_yield_gt_80', ''),
+               if(chosen_yield > 40, 'high_yield_gt_40', ''),
                if(chosen_yield > 150, 'yield_outlier', ''),
                if(amortizing = 1, 'amortizing', ''),
                if(has_put = 1 AND put_date != toDate(0) AND dateDiff('day', settle_date, put_date) <= 90, 'put_within_90d', ''),
@@ -525,7 +548,7 @@ flags AS (
                   AND length(arrayFilter(x -> x.1 > settle_date AND x.1 <= if(yield_date != toDate(0), yield_date, maturity_date)
                                          AND x.4 = 0 AND x.3 > 0, future_coupons)) > 1, 'floating_coupon_assumed', '')
            ]) AS flags_arr
-    FROM j4
+    FROM j5
 ),
 final AS (
     SELECT *,
@@ -551,8 +574,8 @@ SELECT
     calculation_status,
     settle_date,
     if(lot_size > 0, toNullable(toUInt32(lot_size)), CAST(NULL AS Nullable(UInt32))) AS lot_size,
-    buy_price, buy_price_source, buy_ytm, buy_ytp, buy_ytc, buy_ytw,
-    buy_yield_to_put_or_maturity, buy_chosen_duration AS buy_duration, buy_modified_duration,
+    buy_price, buy_price_source, out_buy_ytm AS buy_ytm, out_buy_ytp AS buy_ytp, out_buy_ytc AS buy_ytc, out_buy_ytw AS buy_ytw,
+    out_buy_yield AS buy_yield_to_put_or_maturity, out_buy_duration AS buy_duration, out_buy_modified AS buy_modified_duration,
     if(has_next_coupon, toNullable(next_c.1), CAST(NULL AS Nullable(Date))) AS next_coupon_date,
     if(has_next_coupon, toNullable(toInt32(dateDiff('day', settle_date, next_c.1))), CAST(NULL AS Nullable(Int32))) AS days_to_next_coupon,
     if(arrayExists(x -> x.1 > settle_date AND x.1 <= addDays(settle_date, 1) AND x.4 = 0 AND x.3 > 0, future_coupons),

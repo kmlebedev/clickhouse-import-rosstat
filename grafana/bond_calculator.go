@@ -21,6 +21,7 @@ const bcScreenFilters = `AND ('${class}' = 'Все'
         OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')
         OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')
         OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))
+    AND ('${currency}' = 'Все' OR currency = '${currency}')
     AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
     AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
     AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
@@ -31,6 +32,7 @@ const bcCalculatorFilters = `AND ('${class}' = 'Все'
         OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')
         OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')
         OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))
+    AND ('${currency}' = 'Все' OR currency = '${currency}')
     AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
     AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
     AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
@@ -63,7 +65,7 @@ GROUP BY credit_bucket, duration_bucket
 ORDER BY credit_bucket, duration_bucket`
 
 const bcScatterSQL = `SELECT
-    buy_duration AS "Дюрация, лет",
+    buy_duration AS "Дюрация Маколея, лет",
     buy_yield_to_put_or_maturity AS "Доходность, %",
     credit_bucket AS "Риск",
     secid AS "Тикер",
@@ -80,7 +82,7 @@ function column(name) {
   if (!f) { return null; }
   return f.values && f.values.buffer ? f.values.buffer : f.values;
 }
-const xs = column('Дюрация, лет');
+const xs = column('Дюрация Маколея, лет');
 const ys = column('Доходность, %');
 const risks = column('Риск');
 const tickers = column('Тикер');
@@ -99,7 +101,7 @@ const series = Object.keys(groups).map(function (risk) {
 return {
   tooltip: { formatter: function (p) { return p.data[2] + ' · ' + p.data[0].toFixed(2) + ' лет · ' + p.data[1].toFixed(2) + '%'; } },
   legend: { bottom: 0 },
-  xAxis: { type: 'value', name: 'Дюрация, лет' },
+  xAxis: { type: 'value', name: 'Дюрация Маколея, лет' },
   yAxis: { type: 'value', name: 'Доходность, %' },
   series: series
 };`
@@ -115,8 +117,8 @@ const bcTopSQL = `SELECT
     round(buy_price, 2) AS "Цена покупки",
     buy_price_source AS "База цены",
     round(cost_total_per_lot, 2) AS "Лот с НКД, ₽",
-    toUInt64(floor(toFloat64('${budget}') / cost_total_per_lot)) AS "Лотов в бюджет",
-    round(toFloat64('${budget}') - floor(toFloat64('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS "Остаток бюджета, ₽",
+    toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS "Лотов в бюджет",
+    round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS "Остаток бюджета, ₽",
     round(buy_yield_to_put_or_maturity, 2) AS "Доходность к горизонту, %",
     round(buy_ytw, 2) AS "YTW, %",
     round(buy_duration, 2) AS "Дюрация, лет",
@@ -234,6 +236,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			DefaultValue(dashboard.StringOrMap{String: ptr("100000")})).
 		WithVariable(bcCustomVariable("horizon", "Горизонт, дней", "1,7,30", "30", "Окно календарных событий: 1=день, 7=неделя, 30=месяц; доходность продажи до погашения не гарантируется")).
 		WithVariable(bcCustomVariable("class", "Класс", "Все,ОФЗ,Корпоративные,ВДО-proxy", "Все", "ОФЗ, корпоративные TQCB или proxy ВДО по LISTLEVEL=3")).
+		WithVariable(bcCustomVariable("currency", "Валюта", "RUB,USD,CNY,EUR,CHF,Все", "RUB", "Валюта выпуска; калькулятор считает только RUB, FX-выпуски не смешиваются с рублёвым бюджетом")).
 		WithVariable(bcCustomVariable("credit", "Кредитный срез", "Все,ОФЗ,AAA–AA,A–BBB,BB и ниже,без рейтинга/отозван", "Все", "Кредитный рейтинг ACRA; отсутствие рейтинга не равно высокому риску")).
 		WithVariable(bcCustomVariable("duration", "Дюрация", "Все,<=1 года,1–3,3–5,>5,н/д", "Все", "Модифицированная дюрация к выбранному горизонту; смотри duration_basis")).
 		WithVariable(bcCustomVariable("structure", "Структура", "Все,fixed,floating,indexed,amortizing,offer_assumed", "Все", "Тип купона и структурные оговорки")).

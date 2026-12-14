@@ -29,7 +29,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 		t.Fatalf("v_bond_top tables = %v", bondTopView.Tables)
 	}
 	for _, want := range []string{
-		"PARTITION BY credit_bucket, duration_bucket",
+		"PARTITION BY currency, credit_bucket, duration_bucket",
 		"buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid",
 		"AS rank", "is_screenable = 1", "is_clean_structure = 1",
 	} {

@@ -94,7 +94,7 @@ base AS (
            if(cf.next_coupon_value IS NULL, NULL, cf.next_coupon_value) AS next_coupon_value,
            coalesce(liq.turnover, CAST(NULL AS Nullable(Float64))) AS turnover,
            coalesce(liq.days_since_last_trade, CAST(NULL AS Nullable(Int32))) AS days_since_last_trade,
-           coalesce(liq.quote_age_sec, CAST(NULL AS Nullable(Int64))) AS quote_age_sec,
+           if(liq.quote_age_sec IS NULL, CAST(NULL AS Nullable(Int64)), toNullable(toInt64(liq.quote_age_sec))) AS quote_age_sec,
            if(rating.isin = '', '', rating.issuer) AS issuer,
            if(rating.isin = '', '', rating.sector) AS sector,
            if(rating.isin = '' OR rating.rating_status != 'active', NULL, rating.rating) AS rating,
@@ -133,10 +133,10 @@ b2 AS (
                    modified_duration < 1, '<=1 года',
                    modified_duration < 3, '1–3',
                    modified_duration < 5, '3–5', '>5') AS duration_bucket,
-           multiIf(days_to_yield_date IS NULL, 'н/д',
-                   days_to_yield_date <= 30, '<=30 дней',
-                   days_to_yield_date <= 90, '31–90',
-                   days_to_yield_date <= 365, '91–365', '>365') AS term_bucket,
+           multiIf(days_to_yield_date IS NULL AND days_to_maturity IS NULL, 'н/д',
+                   coalesce(days_to_yield_date, days_to_maturity) <= 30, '<=30 дней',
+                   coalesce(days_to_yield_date, days_to_maturity) <= 90, '31–90',
+                   coalesce(days_to_yield_date, days_to_maturity) <= 365, '91–365', '>365') AS term_bucket,
            multiIf(coupon_type = 'floating', 'floating',
                    coupon_type = 'indexed', 'indexed',
                    arrayExists(x -> x = 'amortizing', splitByChar(',', risk_flags)), 'amortizing',
@@ -154,6 +154,7 @@ b3 AS (
                    AND (maturity_date IS NULL OR maturity_date > as_of)
                    AND buy_yield_to_put_or_maturity IS NOT NULL
                    AND liquidity_status IN ('traded', 'quoted')
+                   AND risk_level != 'high'
                    AND NOT arrayExists(x -> x IN ('price_stale', 'yield_outlier', 'no_bid'), splitByChar(',', risk_flags))) AS is_screenable,
            toUInt8(NOT arrayExists(x -> x IN ('floating_coupon_assumed', 'indexed_nominal', 'offer_price_assumed'), splitByChar(',', risk_flags))) AS is_clean_structure
     FROM b2
@@ -286,7 +287,7 @@ var bondTopView = util.View{
 	Tables: []string{bondScreenView.Name},
 	Select: `SELECT *,
        row_number() OVER (
-           PARTITION BY credit_bucket, duration_bucket
+           PARTITION BY currency, credit_bucket, duration_bucket
            ORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid
        ) AS rank
 FROM v_bond_screen
@@ -408,17 +409,12 @@ func (s *bondScreenViews) Import(ctx context.Context, conn driver.Conn) (count i
 			return count, createErr
 		}
 		if !created {
-			return count, &bondScreenViewMissingError{name: v.Name}
+			log.Warnf("view %s skipped: source tables missing", v.Name)
+			continue
 		}
 		log.Infof("View %s created: %t", v.Name, created)
 	}
 	return count, nil
-}
-
-type bondScreenViewMissingError struct{ name string }
-
-func (e *bondScreenViewMissingError) Error() string {
-	return "bond_screen_views: source tables missing for " + e.name
 }
 
 func init() {
