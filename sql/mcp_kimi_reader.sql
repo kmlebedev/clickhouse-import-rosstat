@@ -130,6 +130,11 @@ GRANT SELECT ON default.v_corporate_fx_bond_top TO kimi_reader;
 -- bid/ask/спред из стакана Transaq, оборот и сделки из ленты. Сырая
 -- bond_liquidity_daily и transaq_* агенту не выданы.
 GRANT SELECT ON default.v_bond_liquidity TO kimi_reader;
+-- Экран ОФЗ/корпоративных/ВДО, TOP по срезам и калькулятор (пункт ofz-market/1.12, #642):
+-- строятся из снимка доходности, ликвидности, графика и рейтингов; сырые таблицы закрыты.
+GRANT SELECT ON default.v_bond_screen TO kimi_reader;
+GRANT SELECT ON default.v_bond_top TO kimi_reader;
+GRANT SELECT ON default.v_bond_calculator TO kimi_reader;
 -- Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue #377):
 -- минимальный набор полей с атрибуцией; сырая acra_ratings агенту не выдана.
 GRANT SELECT ON default.v_acra_ratings TO kimi_reader;

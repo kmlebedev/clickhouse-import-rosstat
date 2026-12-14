@@ -201,3 +201,17 @@ func TestBondLiquidityViewColumnsDocumented(t *testing.T) {
 		}
 	}
 }
+
+// transaq_trades.price у экспортёра — Float32; без явного toFloat64 Scan в
+// float64 падает на staging («converting Float32 to *float64 is unsupported»).
+func TestBondLiquidityTradesQueryCastsFloat32Price(t *testing.T) {
+	for _, want := range []string{
+		"toFloat64(argMax(price, time)) AS last_price",
+		"toFloat64(sumIf(toFloat64(price) * quantity",
+		"toFloat64(maxIf(toFloat64(price) * quantity",
+	} {
+		if !strings.Contains(readLiquidityTradesQuery, want) {
+			t.Fatalf("readLiquidityTradesQuery does not contain %q", want)
+		}
+	}
+}

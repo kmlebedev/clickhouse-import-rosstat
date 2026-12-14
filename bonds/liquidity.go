@@ -52,11 +52,13 @@ GROUP BY seccode, board`
 FROM transaq_securities_info FINAL
 GROUP BY sec_code`
 
+	// transaq_trades.price — Float32 у transaq-clickhouse-exporter: всё ценовое
+	// явно приводится к Float64, иначе Scan в float64 падает на живой таблице.
 	readLiquidityTradesQuery = `SELECT sec_code, board,
        toUInt64(countIf(toDate(time) = toDate(now(), 'Europe/Moscow'))) AS trade_count,
-       sumIf(price * quantity, toDate(time) = toDate(now(), 'Europe/Moscow')) AS day_price_qty,
-       maxIf(price * quantity, toDate(time) = toDate(now(), 'Europe/Moscow')) AS day_max_price_qty,
-       argMax(price, time) AS last_price,
+       toFloat64(sumIf(toFloat64(price) * quantity, toDate(time) = toDate(now(), 'Europe/Moscow'))) AS day_price_qty,
+       toFloat64(maxIf(toFloat64(price) * quantity, toDate(time) = toDate(now(), 'Europe/Moscow'))) AS day_max_price_qty,
+       toFloat64(argMax(price, time)) AS last_price,
        max(time) AS last_time
 FROM transaq_trades FINAL
 WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 90 DAY AND price > 0

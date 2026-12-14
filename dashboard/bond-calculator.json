@@ -1,0 +1,732 @@
+{
+  "apiVersion": "dashboard.grafana.app/v1beta1",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "bond-calculator"
+  },
+  "spec": {
+    "uid": "bond-calculator",
+    "title": "Калькулятор доходности облигаций — ОФЗ, корпоративные, ВДО",
+    "tags": [
+      "ofz-market",
+      "bonds",
+      "calculator"
+    ],
+    "timezone": "browser",
+    "editable": true,
+    "graphTooltip": 0,
+    "time": {
+      "from": "now-30d",
+      "to": "now"
+    },
+    "fiscalYearStartMonth": 0,
+    "refresh": "30m",
+    "schemaVersion": 42,
+    "panels": [
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Сценарий и покрытие",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 0
+        },
+        "id": 30,
+        "panels": []
+      },
+      {
+        "type": "stat",
+        "id": 1,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    any(as_of) AS \"Дата снимка\",\n    any(settle_date) AS \"Расчёты T+1\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(countIf(rating IS NOT NULL) * 100.0 / count(), 1) AS \"Рейтинг ACRA, %\",\n    countIf(calculation_status = 'no_price') AS \"no_price\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Сценарий: покрытие данных и ориентиры",
+        "description": "Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум исполнительной доходности, покрытие рейтингами ACRA. Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 6,
+          "w": 24,
+          "x": 0,
+          "y": 1
+        },
+        "repeatDirection": "h",
+        "options": {
+          "graphMode": "area",
+          "colorMode": "value",
+          "justifyMode": "auto",
+          "textMode": "auto",
+          "wideLayout": true,
+          "showPercentChange": false,
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ]
+          },
+          "percentChangeColorMode": "standard",
+          "orientation": ""
+        }
+      },
+      {
+        "type": "stat",
+        "id": 2,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    round((SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'cbr_key_rate'), 2) AS \"Ключевая ставка, %\",\n    round((SELECT argMax(ofz_1y, date) FROM v_ofz_signal), 2) AS \"ОФЗ 1г, %\",\n    round((SELECT argMax(ofz_10y, date) FROM v_ofz_signal), 2) AS \"ОФЗ 10л, %\",\n    round((SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'от 181 дня до 1 года'), 2) AS \"Вклад 1г, %\"\nFROM v_cbr_macro\nWHERE series = 'cbr_key_rate'\nORDER BY date DESC\nLIMIT 1",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Альтернативы: ставка, ОФЗ, вклад",
+        "description": "Контекст ставок из v_cbr_macro и v_ofz_signal: ключевая ставка, ОФЗ 1г/10л, вклад 181д–1г. Не сигнал покупать/продавать.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 6,
+          "w": 24,
+          "x": 0,
+          "y": 7
+        },
+        "repeatDirection": "h",
+        "options": {
+          "graphMode": "area",
+          "colorMode": "value",
+          "justifyMode": "auto",
+          "textMode": "auto",
+          "wideLayout": true,
+          "showPercentChange": false,
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ]
+          },
+          "percentChangeColorMode": "standard",
+          "orientation": ""
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Риск × дюрация",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 13
+        },
+        "id": 31,
+        "panels": []
+      },
+      {
+        "type": "table",
+        "id": 3,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    credit_bucket AS \"Кредитный срез\",\n    duration_bucket AS \"Дюрация\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана доходности, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(maxIf(spread_to_curve_pp, is_screenable = 1), 2) AS \"Лучший спред к КБД, п.п.\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY credit_bucket, duration_bucket\nORDER BY credit_bucket, duration_bucket",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Матрица риск × дюрация",
+        "description": "Срезы credit_bucket × duration_bucket: число выпусков, доступные для TOP, медиана и максимум доходности, лучший спред к КБД ЦБ. Кредитный, структурный и исполнительный риски разведены; фильтры сверху сужают срез. Аналитика, не рекомендация.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 10,
+          "w": 12,
+          "x": 0,
+          "y": 14
+        },
+        "repeatDirection": "h",
+        "options": {
+          "frameIndex": 0,
+          "showHeader": true,
+          "showTypeIcons": false,
+          "footer": {
+            "show": false,
+            "reducer": null,
+            "countRows": false
+          },
+          "cellHeight": "sm"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "auto",
+              "inspect": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "volkovlabs-echarts-panel",
+        "id": 4,
+        "pluginVersion": "7.2.5",
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    buy_duration AS \"Дюрация Маколея, лет\",\n    buy_yield_to_put_or_maturity AS \"Доходность, %\",\n    credit_bucket AS \"Риск\",\n    secid AS \"Тикер\",\n    turnover AS \"Оборот\"\nFROM v_bond_screen\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_duration IS NOT NULL AND buy_yield_to_put_or_maturity IS NOT NULL\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Доходность vs дюрация",
+        "description": "Точечный график: x — дюрация Маколея на цене покупки (buy_duration), y — исполнительная доходность к put/погашению, цвет — кредитный срез. Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 10,
+          "w": 12,
+          "x": 12,
+          "y": 14
+        },
+        "repeatDirection": "h",
+        "options": {
+          "editorMode": "code",
+          "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nfunction column(name) {\n  const f = s.fields.find(function (x) { return x.name === name; });\n  if (!f) { return null; }\n  return f.values \u0026\u0026 f.values.buffer ? f.values.buffer : f.values;\n}\nconst xs = column('Дюрация Маколея, лет');\nconst ys = column('Доходность, %');\nconst risks = column('Риск');\nconst tickers = column('Тикер');\nconst turnovers = column('Оборот');\nif (!xs || !ys || !risks || !tickers) { return {}; }\nconst groups = {};\nfor (let i = 0; i \u003c xs.length; i++) {\n  if (xs[i] === null || ys[i] === null) { continue; }\n  const risk = String(risks[i] || 'н/д');\n  if (!groups[risk]) { groups[risk] = []; }\n  groups[risk].push([Number(xs[i]), Number(ys[i]), String(tickers[i]), Number(turnovers[i] || 0)]);\n}\nconst series = Object.keys(groups).map(function (risk) {\n  return { name: risk, type: 'scatter', data: groups[risk], symbolSize: 9 };\n});\nreturn {\n  tooltip: { formatter: function (p) { return p.data[2] + ' · ' + p.data[0].toFixed(2) + ' лет · ' + p.data[1].toFixed(2) + '%'; } },\n  legend: { bottom: 0 },\n  xAxis: { type: 'value', name: 'Дюрация Маколея, лет' },\n  yAxis: { type: 'value', name: 'Доходность, %' },\n  series: series\n};",
+          "renderer": "canvas"
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Кандидаты под фильтр и горизонт",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 24
+        },
+        "id": 32,
+        "panels": []
+      },
+      {
+        "type": "table",
+        "id": 5,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    round(buy_price, 2) AS \"Цена покупки\",\n    buy_price_source AS \"База цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, ₽\",\n    toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS \"Лотов в бюджет\",\n    round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "TOP-N среза: что помещается в бюджет",
+        "description": "TOP-20 по исполнительной доходности внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 12,
+          "w": 24,
+          "x": 0,
+          "y": 25
+        },
+        "repeatDirection": "h",
+        "options": {
+          "frameIndex": 0,
+          "showHeader": true,
+          "showTypeIcons": false,
+          "footer": {
+            "show": false,
+            "reducer": null,
+            "countRows": false
+          },
+          "cellHeight": "sm"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "auto",
+              "inspect": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "table",
+        "id": 6,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n                  '${horizon}' = '7', coupon_due_7d_per_lot,\n                  coupon_due_30d_per_lot), 2) AS \"Купон в окне на лот, ₽\",\n    round(multiIf('${horizon}' = '1', principal_due_1d_per_lot,\n                  '${horizon}' = '7', principal_due_7d_per_lot,\n                  principal_due_30d_per_lot), 2) AS \"Погашение в окне на лот, ₽\",\n    multiIf('${horizon}' = '1', fits_horizon_1d,\n            '${horizon}' = '7', fits_horizon_7d,\n            fits_horizon_30d) AS \"Возврат в окне\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность, %\",\n    coupon_entitlement_status AS \"Право на купон\",\n    next_coupon_date AS \"Ближайший купон\",\n    liquidity_status AS \"Ликвидность\"\nFROM v_bond_calculator\nWHERE is_screenable = 1\n  AND (coupon_due_1d_per_lot IS NOT NULL OR coupon_due_7d_per_lot IS NOT NULL OR coupon_due_30d_per_lot IS NOT NULL\n       OR fits_horizon_1d = 1 OR fits_horizon_7d = 1 OR fits_horizon_30d = 1)\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, secid\nLIMIT 30",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Деньги на 1 / 7 / 30 дней",
+        "description": "Выпуски с купонными или principal-событиями в выбранном окне. Купоны — не гарантированный доход без даты фиксации; досрочный выход до погашения/оферты зависит от рыночной цены и не прогнозируется.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 10,
+          "w": 12,
+          "x": 0,
+          "y": 37
+        },
+        "repeatDirection": "h",
+        "options": {
+          "frameIndex": 0,
+          "showHeader": true,
+          "showTypeIcons": false,
+          "footer": {
+            "show": false,
+            "reducer": null,
+            "countRows": false
+          },
+          "cellHeight": "sm"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "auto",
+              "inspect": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "table",
+        "id": 7,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT\n    calculation_status AS \"Статус расчёта\",\n    liquidity_status AS \"Ликвидность\",\n    rating_status AS \"Рейтинг\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY calculation_status, liquidity_status, rating_status\nORDER BY count() DESC",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Покрытие и качество данных",
+        "description": "Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 10,
+          "w": 12,
+          "x": 12,
+          "y": 37
+        },
+        "repeatDirection": "h",
+        "options": {
+          "frameIndex": 0,
+          "showHeader": true,
+          "showTypeIcons": false,
+          "footer": {
+            "show": false,
+            "reducer": null,
+            "countRows": false
+          },
+          "cellHeight": "sm"
+        },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "auto",
+              "inspect": false
+            }
+          },
+          "overrides": []
+        }
+      }
+    ],
+    "templating": {
+      "list": [
+        {
+          "type": "textbox",
+          "name": "budget",
+          "label": "Свободные средства, ₽",
+          "skipUrlSync": false,
+          "description": "Бюджет для расчёта числа лотов; комиссии и налоги не учитываются",
+          "query": "100000",
+          "multi": false,
+          "allowCustomValue": true,
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "horizon",
+          "label": "Горизонт, дней",
+          "skipUrlSync": false,
+          "description": "Окно календарных событий: 1=день, 7=неделя, 30=месяц; доходность продажи до погашения не гарантируется",
+          "query": "1,7,30",
+          "current": {
+            "selected": true,
+            "text": "30",
+            "value": "30"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": false,
+              "text": "1",
+              "value": "1"
+            },
+            {
+              "selected": false,
+              "text": "7",
+              "value": "7"
+            },
+            {
+              "selected": true,
+              "text": "30",
+              "value": "30"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "class",
+          "label": "Класс",
+          "skipUrlSync": false,
+          "description": "ОФЗ, корпоративные TQCB или proxy ВДО по LISTLEVEL=3",
+          "query": "Все,ОФЗ,Корпоративные,ВДО-proxy",
+          "current": {
+            "selected": true,
+            "text": "Все",
+            "value": "Все"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": false,
+              "text": "ОФЗ",
+              "value": "ОФЗ"
+            },
+            {
+              "selected": false,
+              "text": "Корпоративные",
+              "value": "Корпоративные"
+            },
+            {
+              "selected": false,
+              "text": "ВДО-proxy",
+              "value": "ВДО-proxy"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "currency",
+          "label": "Валюта",
+          "skipUrlSync": false,
+          "description": "Валюта выпуска; калькулятор считает только RUB, FX-выпуски не смешиваются с рублёвым бюджетом",
+          "query": "RUB,USD,CNY,EUR,CHF,Все",
+          "current": {
+            "selected": true,
+            "text": "RUB",
+            "value": "RUB"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "RUB",
+              "value": "RUB"
+            },
+            {
+              "selected": false,
+              "text": "USD",
+              "value": "USD"
+            },
+            {
+              "selected": false,
+              "text": "CNY",
+              "value": "CNY"
+            },
+            {
+              "selected": false,
+              "text": "EUR",
+              "value": "EUR"
+            },
+            {
+              "selected": false,
+              "text": "CHF",
+              "value": "CHF"
+            },
+            {
+              "selected": false,
+              "text": "Все",
+              "value": "Все"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "credit",
+          "label": "Кредитный срез",
+          "skipUrlSync": false,
+          "description": "Кредитный рейтинг ACRA; отсутствие рейтинга не равно высокому риску",
+          "query": "Все,ОФЗ,AAA–AA,A–BBB,BB и ниже,без рейтинга/отозван",
+          "current": {
+            "selected": true,
+            "text": "Все",
+            "value": "Все"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": false,
+              "text": "ОФЗ",
+              "value": "ОФЗ"
+            },
+            {
+              "selected": false,
+              "text": "AAA–AA",
+              "value": "AAA–AA"
+            },
+            {
+              "selected": false,
+              "text": "A–BBB",
+              "value": "A–BBB"
+            },
+            {
+              "selected": false,
+              "text": "BB и ниже",
+              "value": "BB и ниже"
+            },
+            {
+              "selected": false,
+              "text": "без рейтинга/отозван",
+              "value": "без рейтинга/отозван"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "duration",
+          "label": "Дюрация",
+          "skipUrlSync": false,
+          "description": "Модифицированная дюрация к выбранному горизонту; смотри duration_basis",
+          "query": "Все,\u003c=1 года,1–3,3–5,\u003e5,н/д",
+          "current": {
+            "selected": true,
+            "text": "Все",
+            "value": "Все"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": false,
+              "text": "\u003c=1 года",
+              "value": "\u003c=1 года"
+            },
+            {
+              "selected": false,
+              "text": "1–3",
+              "value": "1–3"
+            },
+            {
+              "selected": false,
+              "text": "3–5",
+              "value": "3–5"
+            },
+            {
+              "selected": false,
+              "text": "\u003e5",
+              "value": "\u003e5"
+            },
+            {
+              "selected": false,
+              "text": "н/д",
+              "value": "н/д"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "structure",
+          "label": "Структура",
+          "skipUrlSync": false,
+          "description": "Тип купона и структурные оговорки",
+          "query": "Все,fixed,floating,indexed,amortizing,offer_assumed",
+          "current": {
+            "selected": true,
+            "text": "Все",
+            "value": "Все"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": false,
+              "text": "fixed",
+              "value": "fixed"
+            },
+            {
+              "selected": false,
+              "text": "floating",
+              "value": "floating"
+            },
+            {
+              "selected": false,
+              "text": "indexed",
+              "value": "indexed"
+            },
+            {
+              "selected": false,
+              "text": "amortizing",
+              "value": "amortizing"
+            },
+            {
+              "selected": false,
+              "text": "offer_assumed",
+              "value": "offer_assumed"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "quality",
+          "label": "Качество/исполнение",
+          "skipUrlSync": false,
+          "description": "Расчёт, ликвидность и эвристики risk_flags",
+          "query": "Все,clean,medium_flags,high_flags,illiquid,not_ok",
+          "current": {
+            "selected": true,
+            "text": "Все",
+            "value": "Все"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": true,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": false,
+              "text": "clean",
+              "value": "clean"
+            },
+            {
+              "selected": false,
+              "text": "medium_flags",
+              "value": "medium_flags"
+            },
+            {
+              "selected": false,
+              "text": "high_flags",
+              "value": "high_flags"
+            },
+            {
+              "selected": false,
+              "text": "illiquid",
+              "value": "illiquid"
+            },
+            {
+              "selected": false,
+              "text": "not_ok",
+              "value": "not_ok"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        }
+      ]
+    },
+    "annotations": {}
+  }
+}

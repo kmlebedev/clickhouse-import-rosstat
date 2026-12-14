@@ -57,6 +57,28 @@ const bondYieldDdl = `CREATE TABLE IF NOT EXISTS %s (
     risk_flags String,
     risk_level LowCardinality(String),
     calculation_status LowCardinality(String),
+    settle_date Date,
+    lot_size Nullable(UInt32),
+    buy_price Nullable(Float64),
+    buy_price_source LowCardinality(String),
+    buy_ytm Nullable(Float64),
+    buy_ytp Nullable(Float64),
+    buy_ytc Nullable(Float64),
+    buy_ytw Nullable(Float64),
+    buy_yield_to_put_or_maturity Nullable(Float64),
+    buy_duration Nullable(Float64),
+    buy_modified_duration Nullable(Float64),
+    next_coupon_date Nullable(Date),
+    days_to_next_coupon Nullable(Int32),
+    coupon_due_1d Nullable(Float64),
+    coupon_due_7d Nullable(Float64),
+    coupon_due_30d Nullable(Float64),
+    principal_due_1d Nullable(Float64),
+    principal_due_7d Nullable(Float64),
+    principal_due_30d Nullable(Float64),
+    fits_horizon_1d UInt8,
+    fits_horizon_7d UInt8,
+    fits_horizon_30d UInt8,
     updated_at DateTime('Europe/Moscow')
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (date, secid)`
@@ -66,68 +88,32 @@ ORDER BY (date, secid)`
 // зависит порядок Append).
 const bondYieldMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String) DEFAULT '' AFTER currency`
 
-const (
-	readCashflowMetaQuery = `SELECT secid,
-       any(isin) AS isin,
-       any(board) AS board,
-       any(short_name) AS short_name,
-       any(instrument_type) AS instrument_type,
-       any(currency) AS currency,
-       any(coupon_type) AS coupon_type,
-       any(face_value) AS face_value
-FROM v_bond_cashflow_calendar
-GROUP BY secid`
-
-	readCashflowRowsQuery = `SELECT secid, kind, date, period_start, amount, price
-FROM v_bond_cashflow_calendar
-ORDER BY secid, date`
-
-	readTransaqSecuritiesQuery = `SELECT seccode, board,
-       anyIf(currency, currency != '') AS currency
-FROM transaq_securities FINAL
-WHERE board IN ('TQCB', 'TQOB')
-GROUP BY seccode, board`
-
-	readTransaqTradesQuery = `SELECT sec_code, board,
-       argMax(price, time) AS last_price,
-       max(time) AS last_time,
-       toUInt64(countIf(toDate(time) = toDate(now(), 'Europe/Moscow'))) AS trade_count
-FROM transaq_trades FINAL
-WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
-GROUP BY sec_code, board`
-
-	// transaq_quotes — поток обновлений уровней стакана: buy/Sell — объём на
-	// уровне после обновления, <= 0 — уровень снят. Лучшие bid/ask берутся из
-	// последнего состояния каждого уровня и только за последний день обновлений
-	// бумаги: max/min по всей истории дали бы давно снятые уровни и
-	// пересечённый стакан.
-	readTransaqQuotesQuery = `SELECT sec_code, board,
-       toFloat64(maxIf(price, level_buy > 0)) AS bid,
-       toFloat64(minIf(price, level_sell > 0)) AS ask,
-       max(level_time) AS quote_time
-FROM (
-    SELECT sec_code, board, price, level_buy, level_sell, level_time,
-           max(level_time) OVER (PARTITION BY sec_code, board) AS last_time
-    FROM (
-        SELECT sec_code, board, price,
-               argMax(buy, time) AS level_buy,
-               argMax(Sell, time) AS level_sell,
-               max(time) AS level_time
-        FROM transaq_quotes FINAL
-        WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
-        GROUP BY sec_code, board, price
-    )
-)
-WHERE toDate(level_time, 'Europe/Moscow') = toDate(last_time, 'Europe/Moscow')
-GROUP BY sec_code, board`
-
-	readTransaqCandlesQuery = `SELECT sec_code,
-       argMax(close, date) AS last_close,
-       max(date) AS last_time
-FROM transaq_candles
-WHERE period = 1 AND date >= now() - INTERVAL 30 DAY AND close > 0
-GROUP BY sec_code`
-)
+// bondYieldMigrateColumns догоняет таблицу, созданную до 1.12; порядок AFTER
+// сохраняет порядок колонок DDL и порядок Append.
+var bondYieldMigrateColumns = []string{
+	"ADD COLUMN IF NOT EXISTS settle_date Date DEFAULT toDate(0) AFTER calculation_status",
+	"ADD COLUMN IF NOT EXISTS lot_size Nullable(UInt32) AFTER settle_date",
+	"ADD COLUMN IF NOT EXISTS buy_price Nullable(Float64) AFTER lot_size",
+	"ADD COLUMN IF NOT EXISTS buy_price_source LowCardinality(String) DEFAULT '' AFTER buy_price",
+	"ADD COLUMN IF NOT EXISTS buy_ytm Nullable(Float64) AFTER buy_price_source",
+	"ADD COLUMN IF NOT EXISTS buy_ytp Nullable(Float64) AFTER buy_ytm",
+	"ADD COLUMN IF NOT EXISTS buy_ytc Nullable(Float64) AFTER buy_ytp",
+	"ADD COLUMN IF NOT EXISTS buy_ytw Nullable(Float64) AFTER buy_ytc",
+	"ADD COLUMN IF NOT EXISTS buy_yield_to_put_or_maturity Nullable(Float64) AFTER buy_ytw",
+	"ADD COLUMN IF NOT EXISTS buy_duration Nullable(Float64) AFTER buy_yield_to_put_or_maturity",
+	"ADD COLUMN IF NOT EXISTS buy_modified_duration Nullable(Float64) AFTER buy_duration",
+	"ADD COLUMN IF NOT EXISTS next_coupon_date Nullable(Date) AFTER buy_modified_duration",
+	"ADD COLUMN IF NOT EXISTS days_to_next_coupon Nullable(Int32) AFTER next_coupon_date",
+	"ADD COLUMN IF NOT EXISTS coupon_due_1d Nullable(Float64) AFTER days_to_next_coupon",
+	"ADD COLUMN IF NOT EXISTS coupon_due_7d Nullable(Float64) AFTER coupon_due_1d",
+	"ADD COLUMN IF NOT EXISTS coupon_due_30d Nullable(Float64) AFTER coupon_due_7d",
+	"ADD COLUMN IF NOT EXISTS principal_due_1d Nullable(Float64) AFTER coupon_due_30d",
+	"ADD COLUMN IF NOT EXISTS principal_due_7d Nullable(Float64) AFTER principal_due_1d",
+	"ADD COLUMN IF NOT EXISTS principal_due_30d Nullable(Float64) AFTER principal_due_7d",
+	"ADD COLUMN IF NOT EXISTS fits_horizon_1d UInt8 DEFAULT 0 AFTER principal_due_30d",
+	"ADD COLUMN IF NOT EXISTS fits_horizon_7d UInt8 DEFAULT 0 AFTER fits_horizon_1d",
+	"ADD COLUMN IF NOT EXISTS fits_horizon_30d UInt8 DEFAULT 0 AFTER fits_horizon_7d",
+}
 
 type bondYield struct{}
 
@@ -170,45 +156,67 @@ type transaqCandlePrice struct {
 }
 
 type bondYieldRow struct {
-	Date                 time.Time
-	SecID                string
-	Isin                 string
-	Board                string
-	ShortName            string
-	InstrumentType       string
-	Currency             string
-	CouponType           string
-	FaceValue            float64
-	MaturityDate         time.Time
-	PutDate              time.Time
-	CallDate             time.Time
-	YieldDate            time.Time
-	YieldDateType        string
-	CleanPrice           *float64
-	PriceSource          string
-	PriceTime            time.Time
-	AccruedInterest      *float64
-	DirtyPrice           *float64
-	CouponRate           *float64
-	CurrentYield         *float64
-	YTM                  *float64
-	YTP                  *float64
-	YTC                  *float64
-	YTW                  *float64
-	YieldToPutOrMaturity *float64
-	Duration             *float64
-	ModifiedDuration     *float64
-	CashflowCount        uint32
-	Bid                  *float64
-	Ask                  *float64
-	SpreadBP             *float64
-	TradeCount           uint32
-	LastTradeTime        time.Time
-	LiquidityStatus      string
-	RiskFlags            string
-	RiskLevel            string
-	CalculationStatus    string
-	UpdatedAt            time.Time
+	Date                    time.Time
+	SecID                   string
+	Isin                    string
+	Board                   string
+	ShortName               string
+	InstrumentType          string
+	Currency                string
+	CouponType              string
+	FaceValue               float64
+	MaturityDate            time.Time
+	PutDate                 time.Time
+	CallDate                time.Time
+	YieldDate               time.Time
+	YieldDateType           string
+	CleanPrice              *float64
+	PriceSource             string
+	PriceTime               time.Time
+	AccruedInterest         *float64
+	DirtyPrice              *float64
+	CouponRate              *float64
+	CurrentYield            *float64
+	YTM                     *float64
+	YTP                     *float64
+	YTC                     *float64
+	YTW                     *float64
+	YieldToPutOrMaturity    *float64
+	Duration                *float64
+	ModifiedDuration        *float64
+	CashflowCount           uint32
+	Bid                     *float64
+	Ask                     *float64
+	SpreadBP                *float64
+	TradeCount              uint32
+	LastTradeTime           time.Time
+	LiquidityStatus         string
+	RiskFlags               string
+	RiskLevel               string
+	CalculationStatus       string
+	SettleDate              time.Time
+	LotSize                 *uint32
+	BuyPrice                *float64
+	BuyPriceSource          string
+	BuyYTM                  *float64
+	BuyYTP                  *float64
+	BuyYTC                  *float64
+	BuyYTW                  *float64
+	BuyYieldToPutOrMaturity *float64
+	BuyDuration             *float64
+	BuyModifiedDuration     *float64
+	NextCouponDate          time.Time
+	DaysToNextCoupon        *int32
+	CouponDue1d             *float64
+	CouponDue7d             *float64
+	CouponDue30d            *float64
+	PrincipalDue1d          *float64
+	PrincipalDue7d          *float64
+	PrincipalDue30d         *float64
+	FitsHorizon1d           uint8
+	FitsHorizon7d           uint8
+	FitsHorizon30d          uint8
+	UpdatedAt               time.Time
 }
 
 func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
@@ -218,103 +226,101 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	if err = conn.Exec(ctx, fmt.Sprintf(bondYieldMigrateCouponType, bondYieldTable)); err != nil {
 		return 0, fmt.Errorf("%s: add coupon_type: %w", bondYieldTable, err)
 	}
-	now := time.Now().In(moscowLocation)
-	calcDate := dateOnly(now)
-	settle := settlementDate(calcDate)
-
-	universe, err := readCashflowUniverse(ctx, conn)
-	if err != nil {
-		return 0, fmt.Errorf("%s: %w", bondYieldTable, err)
+	for _, migration := range bondYieldMigrateColumns {
+		if err = conn.Exec(ctx, fmt.Sprintf("ALTER TABLE %s %s", bondYieldTable, migration)); err != nil {
+			return 0, fmt.Errorf("%s: migrate %s: %w", bondYieldTable, migration, err)
+		}
 	}
-	if len(universe.Meta) == 0 {
+	var universeRows uint64
+	if err = conn.QueryRow(ctx, "SELECT count() FROM v_bond_cashflow_calendar").Scan(&universeRows); err != nil {
+		return 0, fmt.Errorf("%s: count cashflow calendar: %w", bondYieldTable, err)
+	}
+	if universeRows == 0 {
 		log.Warnf("%s: v_bond_cashflow_calendar пуста — прогнать moex_bond_cashflows; no-op", bondYieldTable)
 		return 0, s.publish(ctx, conn)
 	}
 
-	securities, err := readTransaqSecurities(ctx, conn)
+	now := time.Now().In(moscowLocation)
+	calcDate := dateOnly(now)
+	hasSec, err := transaqTableExists(ctx, conn, "transaq_securities")
 	if err != nil {
 		return 0, err
 	}
-	trades, err := readTransaqTrades(ctx, conn)
+	hasTrades, err := transaqTableExists(ctx, conn, "transaq_trades")
 	if err != nil {
 		return 0, err
 	}
-	quotes, err := readTransaqQuotes(ctx, conn)
+	hasQuotes, err := transaqTableExists(ctx, conn, "transaq_quotes")
 	if err != nil {
 		return 0, err
 	}
-	candles, err := readTransaqCandles(ctx, conn)
+	hasCandles, err := transaqTableExists(ctx, conn, "transaq_candles")
 	if err != nil {
 		return 0, err
 	}
-	logTransaqSecInfo(ctx, conn)
-	log.Infof("%s: выпусков=%d, transaq securities=%d, trades=%d, quotes=%d, candles=%d",
-		bondYieldTable, len(universe.Meta), len(securities), len(trades), len(quotes), len(candles))
-
-	rows := buildBondYieldRows(calcDate, settle, now, universe, securities, trades, quotes, candles)
-	if len(rows) > 0 {
-		batch, batchErr := conn.PrepareBatch(ctx, bondYieldInsert)
-		if batchErr != nil {
-			return 0, fmt.Errorf("%s: prepare batch: %w", bondYieldTable, batchErr)
-		}
-		for _, row := range rows {
-			if err = batch.Append(
-				row.Date,
-				row.SecID,
-				row.Isin,
-				row.Board,
-				row.ShortName,
-				row.InstrumentType,
-				row.Currency,
-				row.CouponType,
-				row.FaceValue,
-				nullableTime(row.MaturityDate),
-				nullableTime(row.PutDate),
-				nullableTime(row.CallDate),
-				nullableTime(row.YieldDate),
-				row.YieldDateType,
-				nullableFloatPtr(row.CleanPrice),
-				row.PriceSource,
-				nullableTime(row.PriceTime),
-				nullableFloatPtr(row.AccruedInterest),
-				nullableFloatPtr(row.DirtyPrice),
-				nullableFloatPtr(row.CouponRate),
-				nullableFloatPtr(row.CurrentYield),
-				nullableFloatPtr(row.YTM),
-				nullableFloatPtr(row.YTP),
-				nullableFloatPtr(row.YTC),
-				nullableFloatPtr(row.YTW),
-				nullableFloatPtr(row.YieldToPutOrMaturity),
-				nullableFloatPtr(row.Duration),
-				nullableFloatPtr(row.ModifiedDuration),
-				row.CashflowCount,
-				nullableFloatPtr(row.Bid),
-				nullableFloatPtr(row.Ask),
-				nullableFloatPtr(row.SpreadBP),
-				row.TradeCount,
-				nullableTime(row.LastTradeTime),
-				row.LiquidityStatus,
-				row.RiskFlags,
-				row.RiskLevel,
-				row.CalculationStatus,
-				row.UpdatedAt,
-			); err != nil {
-				_ = batch.Abort()
-				return 0, fmt.Errorf("%s: append %s: %w", bondYieldTable, row.SecID, err)
-			}
-			count++
-		}
-		if err = batch.Send(); err != nil {
-			return 0, fmt.Errorf("%s: send batch: %w", bondYieldTable, err)
-		}
+	query := bondYieldCalcQuery(calcDate, hasSec, hasTrades, hasQuotes, hasCandles)
+	rows, err := conn.Query(ctx, query)
+	if err != nil {
+		return 0, fmt.Errorf("%s: sql calc: %w", bondYieldTable, err)
 	}
-
+	batch, batchErr := conn.PrepareBatch(ctx, bondYieldInsert)
+	if batchErr != nil {
+		_ = rows.Close()
+		return 0, fmt.Errorf("%s: prepare batch: %w", bondYieldTable, batchErr)
+	}
 	statuses := make(map[string]int)
-	for _, row := range rows {
+	for rows.Next() {
+		row, scanErr := scanBondYieldSQLRow(rows)
+		if scanErr != nil {
+			_ = rows.Close()
+			_ = batch.Abort()
+			return 0, fmt.Errorf("%s: scan sql row: %w", bondYieldTable, scanErr)
+		}
+		if err = batch.Append(
+			row.Date, row.SecID, row.Isin, row.Board, row.ShortName, row.InstrumentType,
+			row.Currency, row.CouponType, row.FaceValue,
+			nullableTime(row.MaturityDate), nullableTime(row.PutDate), nullableTime(row.CallDate),
+			nullableTime(row.YieldDate), row.YieldDateType, nullableFloatPtr(row.CleanPrice),
+			row.PriceSource, nullableTime(row.PriceTime), nullableFloatPtr(row.AccruedInterest),
+			nullableFloatPtr(row.DirtyPrice), nullableFloatPtr(row.CouponRate), nullableFloatPtr(row.CurrentYield),
+			nullableFloatPtr(row.YTM), nullableFloatPtr(row.YTP), nullableFloatPtr(row.YTC), nullableFloatPtr(row.YTW),
+			nullableFloatPtr(row.YieldToPutOrMaturity), nullableFloatPtr(row.Duration), nullableFloatPtr(row.ModifiedDuration),
+			row.CashflowCount, nullableFloatPtr(row.Bid), nullableFloatPtr(row.Ask), nullableFloatPtr(row.SpreadBP),
+			row.TradeCount, nullableTime(row.LastTradeTime), row.LiquidityStatus, row.RiskFlags, row.RiskLevel,
+			row.CalculationStatus, row.SettleDate, nullableUint32Ptr(row.LotSize), nullableFloatPtr(row.BuyPrice),
+			row.BuyPriceSource, nullableFloatPtr(row.BuyYTM), nullableFloatPtr(row.BuyYTP), nullableFloatPtr(row.BuyYTC),
+			nullableFloatPtr(row.BuyYTW), nullableFloatPtr(row.BuyYieldToPutOrMaturity), nullableFloatPtr(row.BuyDuration),
+			nullableFloatPtr(row.BuyModifiedDuration), nullableTime(row.NextCouponDate), nullableInt32Ptr(row.DaysToNextCoupon),
+			nullableFloatPtr(row.CouponDue1d), nullableFloatPtr(row.CouponDue7d), nullableFloatPtr(row.CouponDue30d),
+			nullableFloatPtr(row.PrincipalDue1d), nullableFloatPtr(row.PrincipalDue7d), nullableFloatPtr(row.PrincipalDue30d),
+			row.FitsHorizon1d, row.FitsHorizon7d, row.FitsHorizon30d, row.UpdatedAt,
+		); err != nil {
+			_ = rows.Close()
+			_ = batch.Abort()
+			return 0, fmt.Errorf("%s: append %s: %w", bondYieldTable, row.SecID, err)
+		}
+		count++
 		statuses[row.CalculationStatus]++
 	}
-	log.Infof("%s: rows=%d, statuses=%v", bondYieldTable, len(rows), statuses)
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		_ = batch.Abort()
+		return 0, fmt.Errorf("%s: sql rows: %w", bondYieldTable, err)
+	}
+	_ = rows.Close()
+	if err = batch.Send(); err != nil {
+		return 0, fmt.Errorf("%s: send batch: %w", bondYieldTable, err)
+	}
+	logTransaqSecInfo(ctx, conn)
+	log.Infof("%s: rows=%d, statuses=%v", bondYieldTable, count, statuses)
 	return count, s.publish(ctx, conn)
+}
+
+func nullableInt32Ptr(value *int32) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
 
 func (s *bondYield) publish(ctx context.Context, conn driver.Conn) error {
@@ -331,62 +337,6 @@ func (s *bondYield) publish(ctx context.Context, conn driver.Conn) error {
 		}
 	}
 	return nil
-}
-
-func readCashflowUniverse(ctx context.Context, conn driver.Conn) (cashflowUniverse, error) {
-	universe := cashflowUniverse{
-		Meta: make(map[string]cashflowMeta),
-		Rows: make(map[string][]cashflowRow),
-	}
-	rows, err := conn.Query(ctx, readCashflowMetaQuery)
-	if err != nil {
-		return universe, fmt.Errorf("read cashflow meta: %w", err)
-	}
-	for rows.Next() {
-		var secid string
-		var meta cashflowMeta
-		if err = rows.Scan(&secid, &meta.Isin, &meta.Board, &meta.ShortName, &meta.InstrumentType,
-			&meta.Currency, &meta.CouponType, &meta.FaceValue); err != nil {
-			_ = rows.Close()
-			return universe, fmt.Errorf("scan cashflow meta: %w", err)
-		}
-		universe.Meta[secid] = meta
-	}
-	if err = rows.Err(); err != nil {
-		_ = rows.Close()
-		return universe, fmt.Errorf("cashflow meta rows: %w", err)
-	}
-	_ = rows.Close()
-
-	cashflows, err := conn.Query(ctx, readCashflowRowsQuery)
-	if err != nil {
-		return universe, fmt.Errorf("read cashflow rows: %w", err)
-	}
-	defer func() { _ = cashflows.Close() }()
-	for cashflows.Next() {
-		var secid, kind string
-		var cashflowDate time.Time
-		var periodStart *time.Time
-		var amount, price *float64
-		if err = cashflows.Scan(&secid, &kind, &cashflowDate, &periodStart, &amount, &price); err != nil {
-			return universe, fmt.Errorf("scan cashflow row: %w", err)
-		}
-		row := cashflowRow{
-			SecID:        secid,
-			Kind:         kind,
-			CashflowDate: cashflowDate,
-			Amount:       amount,
-			Price:        price,
-		}
-		if periodStart != nil {
-			row.PeriodStart = *periodStart
-		}
-		universe.Rows[secid] = append(universe.Rows[secid], row)
-	}
-	if err = cashflows.Err(); err != nil {
-		return universe, fmt.Errorf("cashflow rows: %w", err)
-	}
-	return universe, nil
 }
 
 func transaqTableExists(ctx context.Context, conn driver.Conn, table string) (bool, error) {
@@ -411,150 +361,6 @@ func logTransaqSecInfo(ctx context.Context, conn driver.Conn) {
 		bondYieldTable, count)
 }
 
-func readTransaqSecurities(ctx context.Context, conn driver.Conn) (map[string]transaqSecurityMeta, error) {
-	result := make(map[string]transaqSecurityMeta)
-	exists, err := transaqTableExists(ctx, conn, "transaq_securities")
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		log.Warnf("%s: transaq_securities нет — валюта берётся из MOEX FACEUNIT", bondYieldTable)
-		return result, nil
-	}
-	rows, err := conn.Query(ctx, readTransaqSecuritiesQuery)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read transaq_securities: %w", bondYieldTable, err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var seccode, board, currency string
-		if err = rows.Scan(&seccode, &board, &currency); err != nil {
-			return nil, fmt.Errorf("%s: scan transaq_securities: %w", bondYieldTable, err)
-		}
-		code := cleanFixedString(seccode)
-		if code == "" {
-			continue
-		}
-		result[code+"|"+board] = transaqSecurityMeta{Currency: transaqCurrency(currency)}
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: transaq_securities rows: %w", bondYieldTable, err)
-	}
-	return result, nil
-}
-
-func readTransaqTrades(ctx context.Context, conn driver.Conn) (map[string]transaqTradePrice, error) {
-	result := make(map[string]transaqTradePrice)
-	exists, err := transaqTableExists(ctx, conn, "transaq_trades")
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		log.Warnf("%s: transaq_trades нет — цена из котировок/свечей", bondYieldTable)
-		return result, nil
-	}
-	rows, err := conn.Query(ctx, readTransaqTradesQuery)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read transaq_trades: %w", bondYieldTable, err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var seccode, board string
-		var price float64
-		var lastTime time.Time
-		var tradeCount uint64
-		if err = rows.Scan(&seccode, &board, &price, &lastTime, &tradeCount); err != nil {
-			return nil, fmt.Errorf("%s: scan transaq_trades: %w", bondYieldTable, err)
-		}
-		code := cleanFixedString(seccode)
-		if code == "" || price <= 0 {
-			continue
-		}
-		result[code+"|"+board] = transaqTradePrice{Price: price, Time: lastTime, TradeCount: uint32(tradeCount)}
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: transaq_trades rows: %w", bondYieldTable, err)
-	}
-	return result, nil
-}
-
-func readTransaqQuotes(ctx context.Context, conn driver.Conn) (map[string]transaqQuotePrice, error) {
-	result := make(map[string]transaqQuotePrice)
-	exists, err := transaqTableExists(ctx, conn, "transaq_quotes")
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		log.Warnf("%s: transaq_quotes нет — цена из сделок/свечей", bondYieldTable)
-		return result, nil
-	}
-	rows, err := conn.Query(ctx, readTransaqQuotesQuery)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read transaq_quotes: %w", bondYieldTable, err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var seccode, board string
-		var bid, ask float64
-		var quoteTime time.Time
-		if err = rows.Scan(&seccode, &board, &bid, &ask, &quoteTime); err != nil {
-			return nil, fmt.Errorf("%s: scan transaq_quotes: %w", bondYieldTable, err)
-		}
-		code := cleanFixedString(seccode)
-		if code == "" {
-			continue
-		}
-		quote := transaqQuotePrice{Time: quoteTime}
-		if bid > 0 {
-			quote.Bid = &bid
-		}
-		if ask > 0 {
-			quote.Ask = &ask
-		}
-		result[code+"|"+board] = quote
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: transaq_quotes rows: %w", bondYieldTable, err)
-	}
-	return result, nil
-}
-
-func readTransaqCandles(ctx context.Context, conn driver.Conn) (map[string]transaqCandlePrice, error) {
-	result := make(map[string]transaqCandlePrice)
-	exists, err := transaqTableExists(ctx, conn, "transaq_candles")
-	if err != nil {
-		return nil, err
-	}
-	if !exists {
-		log.Warnf("%s: transaq_candles нет — бумаги без сделок/котировок получат no_price", bondYieldTable)
-		return result, nil
-	}
-	rows, err := conn.Query(ctx, readTransaqCandlesQuery)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read transaq_candles: %w", bondYieldTable, err)
-	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var seccode string
-		var closePrice float64
-		var lastTime time.Time
-		if err = rows.Scan(&seccode, &closePrice, &lastTime); err != nil {
-			return nil, fmt.Errorf("%s: scan transaq_candles: %w", bondYieldTable, err)
-		}
-		code := cleanFixedString(seccode)
-		if code == "" || closePrice <= 0 {
-			continue
-		}
-		result[code] = transaqCandlePrice{Close: closePrice, Time: lastTime}
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: transaq_candles rows: %w", bondYieldTable, err)
-	}
-	return result, nil
-}
-
-// buildBondYieldRows считает доходность на дату расчётов settle (T+1), а
-// строку пишет датой расчёта calcDate.
 func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflowUniverse,
 	securities map[string]transaqSecurityMeta, trades map[string]transaqTradePrice,
 	quotes map[string]transaqQuotePrice, candles map[string]transaqCandlePrice) []bondYieldRow {
