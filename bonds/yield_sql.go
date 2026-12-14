@@ -267,8 +267,7 @@ m6 AS (
 m7 AS (
     SELECT *,
            if(coupon_rate IS NOT NULL AND clean_price IS NOT NULL AND clean_price > 0,
-              coupon_rate / clean_price * 100, CAST(NULL AS Nullable(Float64))) AS current_yield,
-           arrayMap(x -> x.1, known_flows) AS dummy_fdates
+              coupon_rate / clean_price * 100, CAST(NULL AS Nullable(Float64))) AS current_yield
     FROM m6
 ),
 gap_rows AS (
@@ -483,8 +482,6 @@ j2 AS (
            if(buy_ytp IS NOT NULL, buy_ytp, buy_ytm) AS buy_chosen_yield,
            if(ytp IS NOT NULL, put_date, if(ytm IS NOT NULL, maturity_date, toDate(0))) AS yield_date,
            if(ytp IS NOT NULL, 'put', if(ytm IS NOT NULL, 'maturity', '')) AS yield_date_type,
-           if(buy_ytp IS NOT NULL, put_date, if(buy_ytm IS NOT NULL, maturity_date, toDate(0))) AS buy_yield_date,
-           if(buy_ytp IS NOT NULL, 'put', if(buy_ytm IS NOT NULL, 'maturity', '')) AS buy_yield_date_type,
            if(ytp IS NOT NULL, dur_p, if(ytm IS NOT NULL, dur_m, CAST(NULL AS Nullable(Float64)))) AS chosen_duration,
            if(buy_ytp IS NOT NULL, buy_dur_p, if(buy_ytm IS NOT NULL, buy_dur_m, CAST(NULL AS Nullable(Float64)))) AS buy_chosen_duration
     FROM j
@@ -502,22 +499,6 @@ j3 AS (
               buy_chosen_duration / (1 + buy_chosen_yield / 100), CAST(NULL AS Nullable(Float64))) AS buy_modified_duration
     FROM j2
 ),
-j4 AS (
-    SELECT *,
-           if(ask IS NOT NULL AND ask > 0,
-              if(buy_ytp IS NOT NULL, buy_ytp, buy_ytm),
-              if(ytp IS NOT NULL, ytp, ytm)) AS buy_yield_to_put_or_maturity,
-           if(ask IS NOT NULL AND ask > 0,
-              if(buy_ytp IS NOT NULL, buy_ytp, buy_ytm),
-              if(ytp IS NOT NULL, ytp, ytm)) AS final_buy_chosen,
-           if(ask IS NOT NULL AND ask > 0,
-              if(buy_ytp IS NOT NULL, 'put', if(buy_ytm IS NOT NULL, 'maturity', '')),
-              if(ytp IS NOT NULL, 'put', if(ytm IS NOT NULL, 'maturity', ''))) AS final_buy_date_type,
-           if(ask IS NOT NULL AND ask > 0,
-              if(buy_ytp IS NOT NULL, put_date, if(buy_ytm IS NOT NULL, maturity_date, toDate(0))),
-              if(ytp IS NOT NULL, put_date, if(ytm IS NOT NULL, maturity_date, toDate(0)))) AS final_buy_date
-    FROM j3
-),
 j5 AS (
     SELECT *,
            if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_ytm IS NOT NULL, buy_ytm, ytm) AS out_buy_ytm,
@@ -527,7 +508,7 @@ j5 AS (
            if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_chosen_yield IS NOT NULL, buy_chosen_yield, chosen_yield) AS out_buy_yield,
            if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_chosen_duration IS NOT NULL, buy_chosen_duration, chosen_duration) AS out_buy_duration,
            if(ask IS NOT NULL AND ask > 0 AND accrued_ok = 1 AND face_value > 0 AND buy_modified_duration IS NOT NULL, buy_modified_duration, modified_duration) AS out_buy_modified
-    FROM j4
+    FROM j3
 ),
 flags AS (
     SELECT *,

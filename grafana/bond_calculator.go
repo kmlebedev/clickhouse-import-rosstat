@@ -28,16 +28,8 @@ const bcScreenFilters = `AND ('${class}' = 'Все'
     AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'
          OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))`
 
-const bcCalculatorFilters = `AND ('${class}' = 'Все'
-        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')
-        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')
-        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))
-    AND ('${currency}' = 'Все' OR currency = '${currency}')
-    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
-    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
-    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
-    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'
-         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))`
+// v_bond_calculator несёт те же колонки срезов, что и v_bond_screen.
+const bcCalculatorFilters = bcScreenFilters
 
 const bcCoverageSQL = `SELECT
     any(as_of) AS "Дата снимка",
@@ -259,7 +251,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			Height(10).
 			WithTarget(tableQuery("A", bcMatrixSQL))).
 		WithPanel(echartsPanel(4, "Доходность vs дюрация",
-			"Точечный график: x — модифицированная дюрация, y — исполнительная доходность к put/погашению, цвет — кредитный срез. "+
+			"Точечный график: x — дюрация Маколея на цене покупки (buy_duration), y — исполнительная доходность к put/погашению, цвет — кредитный срез. "+
 				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
 			bcScatterJS,
 			tableQuery("A", bcScatterSQL)).

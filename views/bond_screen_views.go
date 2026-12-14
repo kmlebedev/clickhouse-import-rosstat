@@ -36,13 +36,16 @@ liq AS (
     FROM v_bond_liquidity
     GROUP BY sec_code, board
 ),
+settle AS (
+    SELECT max(settle_date) AS settle_date FROM y
+),
 cf AS (
+    -- next_coupon_value берётся по тому же правилу, что и next_coupon_date снимка:
+    -- первый купон строго после settle_date (T+1), а не после as_of.
     SELECT secid,
            any(list_level) AS list_level,
-           if(countIf(kind = 'coupon' AND date > (SELECT as_of FROM as_of)) = 0, NULL,
-              minIf(date, kind = 'coupon' AND date > (SELECT as_of FROM as_of))) AS cf_next_coupon_date,
-           if(countIf(kind = 'coupon' AND date > (SELECT as_of FROM as_of)) = 0, NULL,
-              argMinIf(amount, date, kind = 'coupon' AND date > (SELECT as_of FROM as_of))) AS next_coupon_value
+           if(countIf(kind = 'coupon' AND date > (SELECT settle_date FROM settle)) = 0, NULL,
+              argMinIf(amount, date, kind = 'coupon' AND date > (SELECT settle_date FROM settle))) AS next_coupon_value
     FROM v_bond_cashflow_calendar
     GROUP BY secid
 ),
@@ -161,7 +164,8 @@ b3 AS (
 ),
 b4 AS (
     SELECT b3.*,
-           if(days_to_yield_date IS NULL OR days_to_yield_date <= 0 OR length(curve_pts) = 0, NULL,
+           -- КБД ЦБ — рублёвая кривая ОФЗ: для FX-выпусков бенчмарка и спреда нет.
+           if(currency != 'RUB' OR days_to_yield_date IS NULL OR days_to_yield_date <= 0 OR length(curve_pts) = 0, NULL,
               arrayFirstIndex(x -> x.1 >= days_to_yield_date / 365.0, curve_pts)) AS curve_idx,
            if(days_to_yield_date IS NULL OR days_to_yield_date <= 0, NULL,
               days_to_yield_date / 365.0) AS curve_years
@@ -254,7 +258,7 @@ FROM b4`,
 		"buy_duration":                 "Дюрация на buy_price, лет",
 		"buy_modified_duration":        "Модифицированная дюрация на buy_price, лет",
 		"next_coupon_date":             "Дата ближайшего купона",
-		"next_coupon_value":            "Сумма ближайшего купона из календаря",
+		"next_coupon_value":            "Сумма купона на next_coupon_date (первый купон после settle_date) из календаря",
 		"days_to_next_coupon":          "Дней до ближайшего купона от settle_date",
 		"coupon_due_1d":                "Известные купоны на облигацию в окне 1 день, валюта выпуска",
 		"coupon_due_7d":                "Известные купоны на облигацию в окне 7 дней",
@@ -276,8 +280,8 @@ FROM b4`,
 		"risk_bucket":                  "Кредитная ось (credit_bucket); структурный и исполнительный риск — отдельно",
 		"is_screenable":                "1 — ok, активный, есть buy_yield, traded/quoted, без price_stale/yield_outlier/no_bid",
 		"is_clean_structure":           "1 — без floating_coupon_assumed/indexed_nominal/offer_price_assumed",
-		"benchmark_yield":              "Интерполированная КБД ЦБ на срок days_to_yield_date, %; NULL — нет кривой",
-		"spread_to_curve_pp":           "buy_yield_to_put_or_maturity − benchmark_yield, п.п.",
+		"benchmark_yield":              "Интерполированная КБД ЦБ на срок days_to_yield_date, %; NULL — нет кривой, срок вне кривой или выпуск не в RUB",
+		"spread_to_curve_pp":           "buy_yield_to_put_or_maturity − benchmark_yield, п.п.; только RUB-выпуски",
 		"updated_at":                   "Время записи снимка",
 	},
 }
