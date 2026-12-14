@@ -64,14 +64,6 @@ func (s *acraRatings) Import(ctx context.Context, conn driver.Conn) (count int64
 	if !created {
 		return 0, fmt.Errorf("%s: view %s was not created", acraTable, vAcraRatings.Name)
 	}
-	created, err = util.CreateView(ctx, conn, vVDOIssuer)
-	if err != nil {
-		return 0, fmt.Errorf("%s: view %s: %w", acraTable, vVDOIssuer.Name, err)
-	}
-	if !created {
-		log.Warnf("%s: view %s skipped: run bonds importers first", acraTable, vVDOIssuer.Name)
-	}
-
 	rows, stats, err := fetchACRAPages(ctx, acraBaseURL)
 	if err != nil {
 		return 0, err

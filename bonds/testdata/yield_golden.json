@@ -1,0 +1,181 @@
+[
+  {
+    "name": "bullet",
+    "secid": "TEST_BULLET",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 100,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "coupon",
+        "date": "2027-01-01",
+        "period_start": "2026-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      }
+    ],
+    "want": {
+      "status": "ok",
+      "ytm": 10.252157564522879,
+      "ytp": null,
+      "ytw": 10.252157564522879,
+      "duration": 0.9759853861373986,
+      "accrued": 0,
+      "yield_date_type": "maturity"
+    }
+  },
+  {
+    "name": "put",
+    "secid": "TEST_PUT",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 99,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "coupon",
+        "date": "2027-01-01",
+        "period_start": "2026-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      },
+      {
+        "kind": "put",
+        "date": "2026-07-01",
+        "amount": null,
+        "price": 100
+      }
+    ],
+    "want": {
+      "status": "ok",
+      "ytm": 11.393429067187308,
+      "ytp": 12.598280299773695,
+      "ytw": 11.393429067187308,
+      "duration": 0.4958904109589041,
+      "accrued": 0,
+      "yield_date_type": "put"
+    }
+  },
+  {
+    "name": "amortizing",
+    "secid": "TEST_AMORT",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 100,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "amortization",
+        "date": "2026-07-01",
+        "amount": 500
+      },
+      {
+        "kind": "coupon",
+        "date": "2027-01-01",
+        "period_start": "2026-07-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 500
+      }
+    ],
+    "want": {
+      "status": "ok",
+      "ytm": 13.669673665746698,
+      "ytp": null,
+      "ytw": 13.669673665746698,
+      "duration": 0.7398079529304815,
+      "accrued": 0,
+      "yield_date_type": "maturity"
+    }
+  },
+  {
+    "name": "unknown_coupon",
+    "secid": "TEST_UNKNOWN",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": 100,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": null
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      }
+    ],
+    "want": {
+      "status": "unknown_coupon",
+      "ytm": null,
+      "ytp": null,
+      "ytw": null,
+      "duration": null,
+      "accrued": null,
+      "yield_date_type": ""
+    }
+  },
+  {
+    "name": "no_price",
+    "secid": "TEST_NOPRICE",
+    "board": "TQCB",
+    "face_value": 1000,
+    "maturity": "2027-01-01",
+    "clean_price": null,
+    "rows": [
+      {
+        "kind": "coupon",
+        "date": "2026-07-01",
+        "period_start": "2026-01-01",
+        "amount": 50
+      },
+      {
+        "kind": "maturity",
+        "date": "2027-01-01",
+        "amount": 1000
+      }
+    ],
+    "want": {
+      "status": "no_price",
+      "ytm": null,
+      "ytp": null,
+      "ytw": null,
+      "duration": null,
+      "accrued": 0,
+      "yield_date_type": ""
+    }
+  }
+]

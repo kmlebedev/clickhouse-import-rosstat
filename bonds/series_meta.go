@@ -92,6 +92,14 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 		bondYieldSeriesEntry("spread_bp", "Спред bid/ask облигации", "б.п.",
 			"(ask − bid) / середина × 10000 из transaq_quotes. NULL — нет двусторонней "+
 				"котировки; wide_spread в risk_flags ставится при spread > 200 б.п."),
+		bondYieldSeriesEntry("buy_ytm", "Доходность к погашению на цене покупки", "% годовых",
+			"YTM на исполнительной цене buy_price (ask при наличии, иначе clean_price); % годовых ACT/365."),
+		bondYieldSeriesEntry("buy_ytp", "Доходность к put-оферте на цене покупки", "% годовых",
+			"YTP на buy_price: потоки до ближайшей put-оферты."),
+		bondYieldSeriesEntry("buy_ytw", "Худшая доходность на цене покупки", "% годовых",
+			"min(buy_ytm, buy_ytc): консервативная доходность на ask."),
+		bondYieldSeriesEntry("buy_yield_to_put_or_maturity", "Выбранная доходность на цене покупки", "% годовых",
+			"buy_ytp при наличии put, иначе buy_ytm; именно этот ряд сортирует v_bond_top."),
 	}
 }
 

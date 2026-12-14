@@ -207,25 +207,9 @@ func TestACRAViews(t *testing.T) {
 			t.Fatalf("v_acra_ratings select missing %q:\n%s", want, vAcraRatings.Select)
 		}
 	}
-	if vVDOIssuer.Name != "v_vdo_issuer" {
-		t.Fatalf("view name = %q", vVDOIssuer.Name)
-	}
-	if len(vVDOIssuer.Tables) != 4 {
-		t.Fatalf("v_vdo_issuer tables = %v, want 4", vVDOIssuer.Tables)
-	}
-	for _, want := range []string{"v_acra_ratings", "list_level", "vdo_candidate", "vdo_rule", "financials_status"} {
-		if !strings.Contains(vVDOIssuer.Select, want) {
-			t.Fatalf("v_vdo_issuer select missing %q:\n%s", want, vVDOIssuer.Select)
-		}
-	}
 	for name, comment := range vAcraRatings.Columns {
 		if strings.TrimSpace(comment) == "" {
 			t.Fatalf("v_acra_ratings column %q has no comment", name)
-		}
-	}
-	for name, comment := range vVDOIssuer.Columns {
-		if strings.TrimSpace(comment) == "" {
-			t.Fatalf("v_vdo_issuer column %q has no comment", name)
 		}
 	}
 }

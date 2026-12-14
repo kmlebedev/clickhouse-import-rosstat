@@ -259,8 +259,8 @@ func TestBondYieldViews(t *testing.T) {
 
 func TestBondYieldSeriesCatalog(t *testing.T) {
 	meta := bondYieldSeriesMeta()
-	if len(meta) != 13 {
-		t.Fatalf("series = %d, want 13", len(meta))
+	if len(meta) != 17 {
+		t.Fatalf("series = %d, want 17", len(meta))
 	}
 	seen := make(map[string]bool, len(meta))
 	for _, row := range meta {
@@ -272,7 +272,8 @@ func TestBondYieldSeriesCatalog(t *testing.T) {
 		}
 		seen[row.Series] = true
 	}
-	for _, series := range []string{"ytm", "ytp", "ytw", "yield_to_put_or_maturity", "clean_price", "accrued_interest"} {
+	for _, series := range []string{"ytm", "ytp", "ytw", "yield_to_put_or_maturity", "clean_price", "accrued_interest",
+		"buy_ytm", "buy_ytp", "buy_ytw", "buy_yield_to_put_or_maturity"} {
 		if !seen[series] {
 			t.Fatalf("series %q missing", series)
 		}

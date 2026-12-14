@@ -1,0 +1,290 @@
+package main
+
+import (
+	"strings"
+
+	"github.com/grafana/grafana-foundation-sdk/go/common"
+	"github.com/grafana/grafana-foundation-sdk/go/dashboard"
+	"github.com/grafana/grafana-foundation-sdk/go/stat"
+	"github.com/grafana/grafana-foundation-sdk/go/table"
+)
+
+const BondCalculatorUID = "bond-calculator"
+
+const (
+	bcHeaderRowID  = 30
+	bcMatrixRowID  = 31
+	bcHorizonRowID = 32
+)
+
+const bcScreenFilters = `AND ('${class}' = 'Все'
+        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')
+        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')
+        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))
+    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
+    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
+    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
+    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'
+         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))`
+
+const bcCalculatorFilters = `AND ('${class}' = 'Все'
+        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')
+        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')
+        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))
+    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
+    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
+    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
+    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'
+         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))`
+
+const bcCoverageSQL = `SELECT
+    any(as_of) AS "Дата снимка",
+    any(settle_date) AS "Расчёты T+1",
+    count() AS "Выпусков",
+    countIf(is_screenable = 1) AS "В TOP-срезе",
+    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS "Медиана, %",
+    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS "Максимум, %",
+    round(countIf(rating IS NOT NULL) * 100.0 / count(), 1) AS "Рейтинг ACRA, %",
+    countIf(calculation_status = 'no_price') AS "no_price"
+FROM v_bond_screen
+WHERE 1 = 1 ` + bcScreenFilters
+
+const bcMatrixSQL = `SELECT
+    credit_bucket AS "Кредитный срез",
+    duration_bucket AS "Дюрация",
+    count() AS "Выпусков",
+    countIf(is_screenable = 1) AS "В TOP-срезе",
+    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS "Медиана доходности, %",
+    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS "Максимум, %",
+    round(maxIf(spread_to_curve_pp, is_screenable = 1), 2) AS "Лучший спред к КБД, п.п."
+FROM v_bond_screen
+WHERE 1 = 1 ` + bcScreenFilters + `
+GROUP BY credit_bucket, duration_bucket
+ORDER BY credit_bucket, duration_bucket`
+
+const bcScatterSQL = `SELECT
+    buy_duration AS "Дюрация, лет",
+    buy_yield_to_put_or_maturity AS "Доходность, %",
+    credit_bucket AS "Риск",
+    secid AS "Тикер",
+    turnover AS "Оборот"
+FROM v_bond_screen
+WHERE is_screenable = 1 AND is_clean_structure = 1
+  AND buy_duration IS NOT NULL AND buy_yield_to_put_or_maturity IS NOT NULL
+  ` + bcScreenFilters
+
+const bcScatterJS = `const s = context.panel.data.series[0];
+if (!s) { return {}; }
+function column(name) {
+  const f = s.fields.find(function (x) { return x.name === name; });
+  if (!f) { return null; }
+  return f.values && f.values.buffer ? f.values.buffer : f.values;
+}
+const xs = column('Дюрация, лет');
+const ys = column('Доходность, %');
+const risks = column('Риск');
+const tickers = column('Тикер');
+const turnovers = column('Оборот');
+if (!xs || !ys || !risks || !tickers) { return {}; }
+const groups = {};
+for (let i = 0; i < xs.length; i++) {
+  if (xs[i] === null || ys[i] === null) { continue; }
+  const risk = String(risks[i] || 'н/д');
+  if (!groups[risk]) { groups[risk] = []; }
+  groups[risk].push([Number(xs[i]), Number(ys[i]), String(tickers[i]), Number(turnovers[i] || 0)]);
+}
+const series = Object.keys(groups).map(function (risk) {
+  return { name: risk, type: 'scatter', data: groups[risk], symbolSize: 9 };
+});
+return {
+  tooltip: { formatter: function (p) { return p.data[2] + ' · ' + p.data[0].toFixed(2) + ' лет · ' + p.data[1].toFixed(2) + '%'; } },
+  legend: { bottom: 0 },
+  xAxis: { type: 'value', name: 'Дюрация, лет' },
+  yAxis: { type: 'value', name: 'Доходность, %' },
+  series: series
+};`
+
+const bcTopSQL = `SELECT
+    secid AS "Тикер",
+    short_name AS "Выпуск",
+    issuer AS "Эмитент",
+    rating AS "Рейтинг",
+    credit_bucket AS "Кредит",
+    duration_bucket AS "Дюрация",
+    term_bucket AS "Срок",
+    round(buy_price, 2) AS "Цена покупки",
+    buy_price_source AS "База цены",
+    round(cost_total_per_lot, 2) AS "Лот с НКД, ₽",
+    toUInt64(floor(toFloat64('${budget}') / cost_total_per_lot)) AS "Лотов в бюджет",
+    round(toFloat64('${budget}') - floor(toFloat64('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS "Остаток бюджета, ₽",
+    round(buy_yield_to_put_or_maturity, 2) AS "Доходность к горизонту, %",
+    round(buy_ytw, 2) AS "YTW, %",
+    round(buy_duration, 2) AS "Дюрация, лет",
+    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,
+            '${horizon}' = '7', coupon_due_7d_per_lot,
+            coupon_due_30d_per_lot) AS "Купон в окне на лот",
+    coupon_entitlement_status AS "Статус купона",
+    liquidity_status AS "Ликвидность",
+    round(spread_bp, 1) AS "Спред, б.п.",
+    risk_flags AS "Флаги риска",
+    calculation_status AS "Статус"
+FROM v_bond_calculator
+WHERE is_screenable = 1 AND is_clean_structure = 1
+  AND buy_price IS NOT NULL AND cost_total_per_lot > 0
+  ` + bcCalculatorFilters + `
+ORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid
+LIMIT 20`
+
+const bcHorizonSQL = `SELECT
+    secid AS "Тикер",
+    short_name AS "Выпуск",
+    rating AS "Рейтинг",
+    credit_bucket AS "Кредит",
+    round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,
+                  '${horizon}' = '7', coupon_due_7d_per_lot,
+                  coupon_due_30d_per_lot), 2) AS "Купон в окне на лот, ₽",
+    round(multiIf('${horizon}' = '1', principal_due_1d_per_lot,
+                  '${horizon}' = '7', principal_due_7d_per_lot,
+                  principal_due_30d_per_lot), 2) AS "Погашение в окне на лот, ₽",
+    multiIf('${horizon}' = '1', fits_horizon_1d,
+            '${horizon}' = '7', fits_horizon_7d,
+            fits_horizon_30d) AS "Возврат в окне",
+    round(buy_yield_to_put_or_maturity, 2) AS "Доходность, %",
+    coupon_entitlement_status AS "Право на купон",
+    next_coupon_date AS "Ближайший купон",
+    liquidity_status AS "Ликвидность"
+FROM v_bond_calculator
+WHERE is_screenable = 1
+  AND (coupon_due_1d_per_lot IS NOT NULL OR coupon_due_7d_per_lot IS NOT NULL OR coupon_due_30d_per_lot IS NOT NULL
+       OR fits_horizon_1d = 1 OR fits_horizon_7d = 1 OR fits_horizon_30d = 1)
+  ` + bcCalculatorFilters + `
+ORDER BY buy_yield_to_put_or_maturity DESC, secid
+LIMIT 30`
+
+const bcDataQualitySQL = `SELECT
+    calculation_status AS "Статус расчёта",
+    liquidity_status AS "Ликвидность",
+    rating_status AS "Рейтинг",
+    count() AS "Выпусков",
+    countIf(is_screenable = 1) AS "В TOP-срезе"
+FROM v_bond_screen
+WHERE 1 = 1 ` + bcScreenFilters + `
+GROUP BY calculation_status, liquidity_status, rating_status
+ORDER BY count() DESC`
+
+const bcContextSQL = `SELECT
+    (SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'cbr_key_rate') AS "Ключевая ставка, %",
+    (SELECT argMax(ofz_1y, date) FROM v_ofz_signal) AS "ОФЗ 1г, %",
+    (SELECT argMax(ofz_10y, date) FROM v_ofz_signal) AS "ОФЗ 10л, %",
+    (SELECT argMax(value, date) FROM v_cbr_macro WHERE series = 'от 181 дня до 1 года') AS "Вклад 1г, %"
+FROM v_cbr_macro
+WHERE series = 'cbr_key_rate'
+ORDER BY date DESC
+LIMIT 1`
+
+func bcCustomVariable(name, label, values, def, description string) *dashboard.CustomVariableBuilder {
+	opts := strings.Split(values, ",")
+	options := make([]dashboard.VariableOption, 0, len(opts))
+	for _, opt := range opts {
+		options = append(options, dashboard.VariableOption{
+			Text:     dashboard.StringOrArrayOfString{String: ptr(opt)},
+			Value:    dashboard.StringOrArrayOfString{String: ptr(opt)},
+			Selected: ptr(opt == def),
+		})
+	}
+	return dashboard.NewCustomVariableBuilder(name).
+		Label(label).
+		Description(description).
+		Values(dashboard.StringOrMap{String: ptr(values)}).
+		Current(dashboard.VariableOption{
+			Text:     dashboard.StringOrArrayOfString{String: ptr(def)},
+			Value:    dashboard.StringOrArrayOfString{String: ptr(def)},
+			Selected: ptr(true),
+		}).
+		Options(options)
+}
+
+func bcTableDefaults(builder *table.PanelBuilder) *table.PanelBuilder {
+	return builder.Datasource(datasourceRef())
+}
+
+func bcStatPanel(id uint32, title, description, sql string) *stat.PanelBuilder {
+	return stat.NewPanelBuilder().
+		Id(id).
+		Title(title).
+		Description(description).
+		Datasource(datasourceRef()).
+		Span(spanFull).
+		Height(6).
+		ReduceOptions(common.NewReduceDataOptionsBuilder().Calcs([]string{"lastNotNull"}).Values(false)).
+		TextMode(common.BigValueTextModeAuto).
+		WithTarget(tableQuery("A", sql))
+}
+
+func NewBondCalculator() *dashboard.DashboardBuilder {
+	builder := dashboard.NewDashboardBuilder("Калькулятор доходности облигаций — ОФЗ, корпоративные, ВДО").
+		Uid(BondCalculatorUID).
+		Tags([]string{"ofz-market", "bonds", "calculator"}).
+		Refresh("30m").
+		Time("now-30d", "now").
+		Timezone(common.TimeZoneBrowser).
+		WithVariable(dashboard.NewTextBoxVariableBuilder("budget").
+			Label("Свободные средства, ₽").
+			Description("Бюджет для расчёта числа лотов; комиссии и налоги не учитываются").
+			DefaultValue(dashboard.StringOrMap{String: ptr("100000")})).
+		WithVariable(bcCustomVariable("horizon", "Горизонт, дней", "1,7,30", "30", "Окно календарных событий: 1=день, 7=неделя, 30=месяц; доходность продажи до погашения не гарантируется")).
+		WithVariable(bcCustomVariable("class", "Класс", "Все,ОФЗ,Корпоративные,ВДО-proxy", "Все", "ОФЗ, корпоративные TQCB или proxy ВДО по LISTLEVEL=3")).
+		WithVariable(bcCustomVariable("credit", "Кредитный срез", "Все,ОФЗ,AAA–AA,A–BBB,BB и ниже,без рейтинга/отозван", "Все", "Кредитный рейтинг ACRA; отсутствие рейтинга не равно высокому риску")).
+		WithVariable(bcCustomVariable("duration", "Дюрация", "Все,<=1 года,1–3,3–5,>5,н/д", "Все", "Модифицированная дюрация к выбранному горизонту; смотри duration_basis")).
+		WithVariable(bcCustomVariable("structure", "Структура", "Все,fixed,floating,indexed,amortizing,offer_assumed", "Все", "Тип купона и структурные оговорки")).
+		WithVariable(bcCustomVariable("quality", "Качество/исполнение", "Все,clean,medium_flags,high_flags,illiquid,not_ok", "Все", "Расчёт, ликвидность и эвристики risk_flags")).
+		WithRow(dashboard.NewRowBuilder("Сценарий и покрытие").Id(bcHeaderRowID)).
+		WithPanel(bcStatPanel(1, "Сценарий: покрытие данных и ориентиры",
+			"Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум исполнительной доходности, покрытие рейтингами ACRA. "+
+				"Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
+			bcCoverageSQL)).
+		WithPanel(bcStatPanel(2, "Альтернативы: ставка, ОФЗ, вклад",
+			"Контекст ставок из v_cbr_macro и v_ofz_signal: ключевая ставка, ОФЗ 1г/10л, вклад 181д–1г. Не сигнал покупать/продавать.",
+			bcContextSQL)).
+		WithRow(dashboard.NewRowBuilder("Риск × дюрация").Id(bcMatrixRowID)).
+		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
+			Id(3).
+			Title("Матрица риск × дюрация").
+			Description("Срезы credit_bucket × duration_bucket: число выпусков, доступные для TOP, медиана и максимум доходности, лучший спред к КБД ЦБ. " +
+				"Кредитный, структурный и исполнительный риски разведены; фильтры сверху сужают срез. Аналитика, не рекомендация.").
+			Span(spanHalf).
+			Height(10).
+			WithTarget(tableQuery("A", bcMatrixSQL))).
+		WithPanel(echartsPanel(4, "Доходность vs дюрация",
+			"Точечный график: x — модифицированная дюрация, y — исполнительная доходность к put/погашению, цвет — кредитный срез. "+
+				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
+			bcScatterJS,
+			tableQuery("A", bcScatterSQL)).
+			Span(spanHalf).
+			Height(10)).
+		WithRow(dashboard.NewRowBuilder("Кандидаты под фильтр и горизонт").Id(bcHorizonRowID)).
+		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
+			Id(5).
+			Title("TOP-N среза: что помещается в бюджет").
+			Description("TOP-20 по исполнительной доходности внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
+				"право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
+			Span(spanFull).
+			Height(12).
+			WithTarget(tableQuery("A", bcTopSQL))).
+		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
+			Id(6).
+			Title("Деньги на 1 / 7 / 30 дней").
+			Description("Выпуски с купонными или principal-событиями в выбранном окне. Купоны — не гарантированный доход без даты фиксации; " +
+				"досрочный выход до погашения/оферты зависит от рыночной цены и не прогнозируется.").
+			Span(spanHalf).
+			Height(10).
+			WithTarget(tableQuery("A", bcHorizonSQL))).
+		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
+			Id(7).
+			Title("Покрытие и качество данных").
+			Description("Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
+			Span(spanHalf).
+			Height(10).
+			WithTarget(tableQuery("A", bcDataQualitySQL)))
+	return builder
+}

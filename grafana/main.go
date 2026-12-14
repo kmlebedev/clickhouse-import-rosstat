@@ -40,6 +40,7 @@ func main() {
 		{TransaqTradesUID, NewTransaqTrades},
 		{UralsBudgetRuleUID, NewUralsBudgetRule},
 		{BondAttractivenessUID, NewBondAttractiveness},
+		{BondCalculatorUID, NewBondCalculator},
 	}
 
 	selected := dashboards

@@ -2154,9 +2154,9 @@ async def check(params, server_log):
                 "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_yield_daily'"}))
             bond_yield_catalog_rows = result_rows(bond_yield_catalog)
             bond_yield_catalog_n = bond_yield_catalog_rows[0].get("n") if bond_yield_catalog_rows else None
-            failed += not expect("каталог bond_yield_daily: 13 метрик",
-                                 bond_yield_catalog_n == 13,
-                                 f"рядов: {bond_yield_catalog_n}, want 13 — прогнать "
+            failed += not expect("каталог bond_yield_daily: 17 метрик",
+                                 bond_yield_catalog_n == 17,
+                                 f"рядов: {bond_yield_catalog_n}, want 17 — прогнать "
                                  "make import STAT=bond_yield")
             raw_bond_yield = text(await session.call_tool("run_query", {"query":
                 "SELECT count() FROM bond_yield_daily"}))
@@ -2164,6 +2164,34 @@ async def check(params, server_log):
             failed += not expect("сырая bond_yield_daily закрыта", raw_bond_yield_denied,
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_yield_denied
                                  else raw_bond_yield[:200])
+
+            # Экран, TOP и калькулятор (пункт ofz-market/1.12, #642): только витрины;
+            # TOP без Transaq-цен пуст — это ожидаемо, проверяется читаемость и статусы.
+            bond_screen = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, countIf(is_screenable = 1) AS screenable, "
+                "uniqExact(credit_bucket) AS credit, countIf(calculation_status = 'ok') AS ok "
+                "FROM v_bond_screen"}))
+            bond_screen_rows = result_rows(bond_screen)
+            bond_screen_n = bond_screen_rows[0].get("n") if bond_screen_rows else None
+            bond_screen_ok = bond_screen_rows[0].get("ok") if bond_screen_rows else None
+            failed += not expect("витрина v_bond_screen читается",
+                                 bool(bond_screen_rows) and (bond_screen_n or 0) > 0,
+                                 f"строк: {bond_screen_n}, ok: {bond_screen_ok} — прогнать "
+                                 "bond_yield и bond_screen_views" if bond_screen_rows else bond_screen[:200])
+            bond_top_new = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_bond_top"}))
+            bond_top_new_rows = result_rows(bond_top_new)
+            failed += not expect("витрина v_bond_top читается",
+                                 bond_top_new_rows is not None,
+                                 f"строк: {bond_top_new_rows[0].get('n') if bond_top_new_rows else None}; "
+                                 "0 локально без Transaq-цен — ожидаемо" if bond_top_new_rows is None
+                                 else "витрина читается")
+            bond_calc = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_bond_calculator"}))
+            failed += not expect("витрина v_bond_calculator читается",
+                                 bool(result_rows(bond_calc)),
+                                 f"строк: {result_rows(bond_calc)[0].get('n') if result_rows(bond_calc) else None}"
+                                 if result_rows(bond_calc) else bond_calc[:200])
 
             # Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue
             # #378): витрина читается, содержит ОФЗ и корпоративный срез, каталог
