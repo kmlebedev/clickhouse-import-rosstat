@@ -1,0 +1,45 @@
+---
+- name: "Query ClickHouse: {{ clickhouse_query_name | default('query') }}"
+  ansible.builtin.shell: |
+    set -euo pipefail
+    env_vars="$(python3 - {{ clickhouse_env_file | quote }} <<'PY'
+    import shlex
+    import sys
+    import urllib.parse
+
+    path = sys.argv[1]
+    value = None
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line.startswith("export "):
+                line = line[len("export "):].strip()
+            if line.startswith("CLICKHOUSE_URL="):
+                value = line.split("=", 1)[1].strip()
+                if len(value) >= 2 and value[0] == value[-1] and value[0] in (chr(34), chr(39)):
+                    value = value[1:-1]
+                break
+    if not value:
+        sys.exit("CLICKHOUSE_URL is missing or empty in " + path)
+    u = urllib.parse.urlparse(value)
+    print("CH_HOST=" + shlex.quote(u.hostname or "127.0.0.1"))
+    print("CH_PORT=" + shlex.quote(str(u.port or 9000)))
+    print("CH_USER=" + shlex.quote(urllib.parse.unquote(u.username or "default")))
+    print("CH_PASS=" + shlex.quote(urllib.parse.unquote(u.password or "")))
+    PY
+    )" || exit 1
+    eval "$env_vars" || exit 1
+    clickhouse-client \
+      --host "$CH_HOST" \
+      --port "$CH_PORT" \
+      --user "$CH_USER" \
+      --password "$CH_PASS" \
+      --query {{ clickhouse_query | quote }}
+  args:
+    executable: /bin/bash
+  register: clickhouse_query_result
+  changed_when: false
+  check_mode: false
+  until: clickhouse_query_result.rc == 0
+  retries: "{{ query_retries | default(3) | int }}"
+  delay: "{{ query_delay | default(2) | int }}"

@@ -36,6 +36,7 @@
 | `make deploy-staging` | развернуть на staging бинарник, `dagu`, `mcp-clickhouse`, `mcp-grafana` и `mlflow` (см. «Деплой на staging») |
 | `make deploy-staging-binary` / `-dagu` / `-mcp` / `-mcp-grafana` | точечно: только бинарник, только dagu, только MCP ClickHouse, только MCP Grafana |
 | `make upgrade-staging` | обновить **только** dagu, mcp-clickhouse, mcp-grafana и mlflow до версий из репозитория (без `apt upgrade`) |
+| `make deploy-staging-clickhouse` | обновить ClickHouse на staging через Ansible (`deploy/staging/ansible/README.md`): офлайн-бэкап, точные версии пакетов, проверка и откат |
 | `make mcp-user-staging` | создать `kimi_reader` на staging (нужны `CLICKHOUSE_PASSWORD` и `CH_SETUP_PASSWORD`) |
 | `make grafana-build` | сгенерировать артефакты `dashboard/<uid>.json` всех трёх дашбордов (`gold-thesis`, `key-rate-publications`, `finance-polyus`) из кода модуля `grafana/` (grafana-foundation-sdk). Детерминирована: повторный прогон не меняет артефакты |
 | `make grafana-validate` | `go vet` и тесты модуля `grafana/` (состав панелей всех трёх дашбордов и ряд негативных правил `Validate`). Серверная `gcx resources validate` сюда не входит — она требует живого инстанса и кредов (рабочая форма — в комментарии цели; на стенде даёт `✔ No errors found`) |

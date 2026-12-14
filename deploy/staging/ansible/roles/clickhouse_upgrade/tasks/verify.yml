@@ -1,0 +1,197 @@
+---
+- name: Wait for ClickHouse readiness
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "readiness SELECT 1"
+    clickhouse_query: "SELECT 1"
+    query_retries: 150
+    query_delay: 2
+
+- name: Reload ClickHouse users configuration
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "SYSTEM RELOAD USERS"
+    clickhouse_query: "SYSTEM RELOAD USERS"
+    query_retries: 5
+    query_delay: 2
+
+- name: Check ClickHouse server version
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "server version"
+    clickhouse_query: "SELECT version()"
+    query_retries: 3
+    query_delay: 2
+
+- name: Assert server version matches target
+  ansible.builtin.assert:
+    that:
+      - clickhouse_query_result.stdout | trim == clickhouse_target_version
+    fail_msg: "Expected ClickHouse {{ clickhouse_target_version }}, got {{ clickhouse_query_result.stdout | trim }}"
+
+- name: Check ClickHouse service state
+  ansible.builtin.command:
+    argv:
+      - systemctl
+      - is-active
+      - "{{ clickhouse_service }}"
+  register: clickhouse_service_state
+  changed_when: false
+  failed_when: false
+
+- name: Assert ClickHouse service is active
+  ansible.builtin.assert:
+    that:
+      - clickhouse_service_state.stdout | trim == 'active'
+    fail_msg: "ClickHouse service is not active: {{ clickhouse_service_state.stdout | trim }}"
+
+- name: Read ClickHouse journal errors since upgrade start
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - -u
+      - clickhouse-server
+      - --since
+      - "@{{ clickhouse_verify_start_epoch }}"
+      - --no-pager
+      - -q
+      - -p
+      - err
+  register: clickhouse_journal_errors
+  changed_when: false
+  failed_when: false
+  when: clickhouse_needs_upgrade | bool
+
+- name: Assert no ClickHouse errors in journal since upgrade start
+  ansible.builtin.assert:
+    that:
+      - clickhouse_journal_errors.stdout | trim == ''
+    fail_msg: "ClickHouse journal contains errors since upgrade start:\n{{ clickhouse_journal_errors.stdout }}"
+  when: clickhouse_needs_upgrade | bool
+
+- name: Check ClickHouse error log for errors since upgrade start
+  ansible.builtin.shell: |
+    set -euo pipefail
+    python3 - "{{ clickhouse_verify_start_epoch }}" <<'PY'
+    import datetime
+    import os
+    import re
+    import sys
+
+    start = int(sys.argv[1])
+    path = "/var/log/clickhouse-server/clickhouse-server.err.log"
+    if not os.path.exists(path):
+        print("ClickHouse error log is missing: " + path)
+        sys.exit(1)
+    parsed = 0
+    found = []
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.match(r"^(\d{4})[-.](\d{2})[-.](\d{2})[ T](\d{2}):(\d{2}):(\d{2})", line)
+            if not m:
+                continue
+            parsed += 1
+            ts = datetime.datetime(
+                int(m.group(1)), int(m.group(2)), int(m.group(3)),
+                int(m.group(4)), int(m.group(5)), int(m.group(6)),
+            ).timestamp()
+            if ts + 2 >= start and ("<Error>" in line or "<Fatal>" in line):
+                found.append(line.rstrip())
+    if parsed == 0:
+        print("No parsable timestamps in ClickHouse error log: " + path)
+        sys.exit(1)
+    if found:
+        print("\n".join(found[:20]))
+        print(f"ClickHouse error log has {len(found)} error lines since upgrade start")
+        sys.exit(1)
+    PY
+  args:
+    executable: /bin/bash
+  register: clickhouse_error_log_check
+  changed_when: false
+  failed_when: false
+  when: clickhouse_needs_upgrade | bool
+
+- name: Assert no new ClickHouse error log entries since upgrade start
+  ansible.builtin.assert:
+    that:
+      - clickhouse_error_log_check.rc == 0
+    fail_msg: "{{ clickhouse_error_log_check.stdout | default('') }}"
+  when: clickhouse_needs_upgrade | bool
+
+- name: Capture total rows of active parts after upgrade
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "active parts rows after"
+    clickhouse_query: >-
+      SELECT sum(rows) FROM system.parts
+      WHERE active AND database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
+    query_retries: 1
+  when: clickhouse_needs_upgrade | bool
+
+- name: Show active parts rows before and after upgrade
+  ansible.builtin.debug:
+    msg: >-
+      Active parts rows before={{ clickhouse_rows_before }},
+      after={{ clickhouse_query_result.stdout | trim }}
+      (informational: TTL merges may legitimately reduce this value)
+  when: clickhouse_needs_upgrade | bool
+
+- name: Capture table inventory after upgrade
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "table inventory after"
+    clickhouse_query: >-
+      SELECT database, name, engine FROM system.tables
+      WHERE database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')
+      ORDER BY database, name
+    query_retries: 1
+  when: clickhouse_needs_upgrade | bool
+
+- name: Assert no pre-upgrade tables disappeared
+  ansible.builtin.assert:
+    that:
+      - (clickhouse_tables_before | difference(clickhouse_query_result.stdout_lines)) | length == 0
+    fail_msg: >-
+      Tables disappeared after upgrade: {{ clickhouse_tables_before | difference(clickhouse_query_result.stdout_lines) }}
+  when: clickhouse_needs_upgrade | bool
+
+- name: Check enable_materialized_cte setting value
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "enable_materialized_cte setting"
+    clickhouse_query: "SELECT value FROM system.settings WHERE name = 'enable_materialized_cte'"
+    query_retries: 3
+    query_delay: 2
+  when: clickhouse_enable_materialized_cte | bool
+
+- name: Assert enable_materialized_cte setting is enabled
+  ansible.builtin.assert:
+    that:
+      - clickhouse_query_result.stdout | trim == '1'
+    fail_msg: >-
+      enable_materialized_cte is not enabled in default profile: got
+      '{{ clickhouse_query_result.stdout | trim }}'
+  when: clickhouse_enable_materialized_cte | bool
+
+- name: Test materialized CTE query
+  ansible.builtin.include_tasks: run_query.yml
+  vars:
+    clickhouse_query_name: "materialized CTE smoke test"
+    clickhouse_query: >-
+      WITH a AS MATERIALIZED (SELECT number FROM numbers(10))
+      SELECT count() FROM a AS l JOIN a AS r ON l.number = r.number
+    query_retries: 3
+    query_delay: 2
+  when: clickhouse_enable_materialized_cte | bool
+
+- name: Assert materialized CTE query returns expected result
+  ansible.builtin.assert:
+    that:
+      - clickhouse_query_result.stdout | trim == '10'
+    fail_msg: "Materialized CTE smoke query returned {{ clickhouse_query_result.stdout | trim }}, expected 10"
+  when: clickhouse_enable_materialized_cte | bool
+
+- name: Mark upgrade as completed after successful verification
+  ansible.builtin.set_fact:
+    clickhouse_upgrade_completed: true
