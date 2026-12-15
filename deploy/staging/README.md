@@ -1,5 +1,11 @@
 # Деплой на staging (Фаза 1)
 
+> **УСТАРЕЛО (2026-12-16).** Staging-деплой перенесён в [rosstat-infra](https://github.com/kmlebedev/rosstat-infra)
+> (Ansible: `ansible/site.yml`, runbook `docs/RUNBOOK.md`, протокол приёмки `docs/acceptance-2026-12-16.md`).
+> Файлы этого каталога — архив; старые make-цели `deploy-staging*`, `staging-precheck`, `deploy`,
+> `upgrade-staging`, `grafana-provision-*`, `grafana-deploy-staging`, `mcp-user-staging`, `mcp-auth-test`
+> теперь заглушки с сообщением и `exit 1`.
+
 Артефакты деплоя на хост `palmshell` (Ubuntu 24.04, x86_64, вход `root`). Разворачивает пять
 компонентов: бинарник `clickhouse-import-rosstat`, планировщик `dagu`, MCP-сервер
 `mcp-clickhouse` (HTTPS `:8443`, read-only, Google OAuth + email allowlist), MCP-сервер
