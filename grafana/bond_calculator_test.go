@@ -73,7 +73,7 @@ func TestBondCalculatorSQLContract(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"FROM v_bond_calculator", "${budget}", "cost_total_per_lot", "coupon_entitlement_status", "LIMIT 20", "buy_yield_to_put_or_maturity"} {
+	for _, want := range []string{"FROM v_bond_calculator", "${budget}", "currency AS \"Валюта\"", "cost_total_per_lot", "Лот с НКД, валюта выпуска", "currency = 'RUB'", "coupon_entitlement_status", "LIMIT 20", "buy_yield_to_put_or_maturity"} {
 		if !strings.Contains(top, want) {
 			t.Fatalf("TOP query missing %q:\n%s", want, top)
 		}

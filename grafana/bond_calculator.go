@@ -101,16 +101,17 @@ return {
 const bcTopSQL = `SELECT
     secid AS "Тикер",
     short_name AS "Выпуск",
+    currency AS "Валюта",
     issuer AS "Эмитент",
     rating AS "Рейтинг",
     credit_bucket AS "Кредит",
     duration_bucket AS "Дюрация",
     term_bucket AS "Срок",
-    round(buy_price, 2) AS "Цена покупки",
-    buy_price_source AS "База цены",
-    round(cost_total_per_lot, 2) AS "Лот с НКД, ₽",
-    toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS "Лотов в бюджет",
-    round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS "Остаток бюджета, ₽",
+    round(buy_price, 2) AS "Цена, % номинала",
+    buy_price_source AS "Источник цены",
+    round(cost_total_per_lot, 2) AS "Лот с НКД, валюта выпуска",
+    if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS "Лотов в бюджет (RUB)",
+    if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS "Остаток бюджета, ₽",
     round(buy_yield_to_put_or_maturity, 2) AS "Доходность к горизонту, %",
     round(buy_ytw, 2) AS "YTW, %",
     round(buy_duration, 2) AS "Дюрация, лет",
@@ -132,6 +133,7 @@ LIMIT 20`
 const bcHorizonSQL = `SELECT
     secid AS "Тикер",
     short_name AS "Выпуск",
+    currency AS "Валюта",
     rating AS "Рейтинг",
     credit_bucket AS "Кредит",
     round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,
@@ -228,14 +230,14 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			DefaultValue(dashboard.StringOrMap{String: ptr("100000")})).
 		WithVariable(bcCustomVariable("horizon", "Горизонт, дней", "1,7,30", "30", "Окно календарных событий: 1=день, 7=неделя, 30=месяц; доходность продажи до погашения не гарантируется")).
 		WithVariable(bcCustomVariable("class", "Класс", "Все,ОФЗ,Корпоративные,ВДО-proxy", "Все", "ОФЗ, корпоративные TQCB или proxy ВДО по LISTLEVEL=3")).
-		WithVariable(bcCustomVariable("currency", "Валюта", "RUB,USD,CNY,EUR,CHF,Все", "RUB", "Валюта выпуска; калькулятор считает только RUB, FX-выпуски не смешиваются с рублёвым бюджетом")).
+		WithVariable(bcCustomVariable("currency", "Валюта", "RUB,USD,CNY,EUR,CHF,Все", "RUB", "Валюта выпуска; FX-выпуски показываются в TOP и горизонтах в валюте выпуска, лоты от рублёвого бюджета считаются только для RUB")).
 		WithVariable(bcCustomVariable("credit", "Кредитный срез", "Все,ОФЗ,AAA–AA,A–BBB,BB и ниже,без рейтинга/отозван", "Все", "Кредитный рейтинг ACRA; отсутствие рейтинга не равно высокому риску")).
 		WithVariable(bcCustomVariable("duration", "Дюрация", "Все,<=1 года,1–3,3–5,>5,н/д", "Все", "Модифицированная дюрация к выбранному горизонту; смотри duration_basis")).
 		WithVariable(bcCustomVariable("structure", "Структура", "Все,fixed,floating,indexed,amortizing,offer_assumed", "Все", "Тип купона и структурные оговорки")).
 		WithVariable(bcCustomVariable("quality", "Качество/исполнение", "Все,clean,medium_flags,high_flags,illiquid,not_ok", "Все", "Расчёт, ликвидность и эвристики risk_flags")).
 		WithRow(dashboard.NewRowBuilder("Сценарий и покрытие").Id(bcHeaderRowID)).
 		WithPanel(bcStatPanel(1, "Сценарий: покрытие данных и ориентиры",
-			"Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум исполнительной доходности, покрытие рейтингами ACRA. "+
+			"Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум доходности по дневной цене Transaq (transaq_candles period=5, последний завершённый день), покрытие рейтингами ACRA. "+
 				"Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
 			bcCoverageSQL)).
 		WithPanel(bcStatPanel(2, "Альтернативы: ставка, ОФЗ, вклад",
@@ -251,7 +253,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			Height(10).
 			WithTarget(tableQuery("A", bcMatrixSQL))).
 		WithPanel(echartsPanel(4, "Доходность vs дюрация",
-			"Точечный график: x — дюрация Маколея на цене покупки (buy_duration), y — исполнительная доходность к put/погашению, цвет — кредитный срез. "+
+			"Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — доходность к put/погашению, цвет — кредитный срез. "+
 				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
 			bcScatterJS,
 			tableQuery("A", bcScatterSQL)).
@@ -261,7 +263,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(5).
 			Title("TOP-N среза: что помещается в бюджет").
-			Description("TOP-20 по исполнительной доходности внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
+			Description("TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
 				"право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
 			Span(spanFull).
 			Height(12).

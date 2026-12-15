@@ -246,19 +246,30 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	if err != nil {
 		return 0, err
 	}
-	hasTrades, err := transaqTableExists(ctx, conn, "transaq_trades")
-	if err != nil {
-		return 0, err
-	}
-	hasQuotes, err := transaqTableExists(ctx, conn, "transaq_quotes")
-	if err != nil {
-		return 0, err
-	}
 	hasCandles, err := transaqTableExists(ctx, conn, "transaq_candles")
 	if err != nil {
 		return 0, err
 	}
-	query := bondYieldCalcQuery(calcDate, hasSec, hasTrades, hasQuotes, hasCandles)
+	if hasCandles {
+		period := bondDailyCandlePeriod()
+		var total, matched uint64
+		if err = conn.QueryRow(ctx, "SELECT count(), countIf(period = ?) FROM transaq_candles", period).Scan(&total, &matched); err != nil {
+			return 0, fmt.Errorf("%s: check transaq_candles period %d: %w", bondYieldTable, period, err)
+		}
+		if total > 0 && matched == 0 {
+			return 0, fmt.Errorf("%s: transaq_candles непуст, но нет строк period=%d (дневной вид 86400); проверьте BOND_DAILY_CANDLE_PERIOD и экспортёр", bondYieldTable, period)
+		}
+		if matched > 0 {
+			var latest time.Time
+			if err = conn.QueryRow(ctx, "SELECT max(date) FROM transaq_candles WHERE period = ?", period).Scan(&latest); err != nil {
+				return 0, fmt.Errorf("%s: check transaq_candles max date: %w", bondYieldTable, err)
+			}
+			if dateOnly(latest).Before(calcDate.AddDate(0, 0, -7)) {
+				log.Warnf("%s: последняя дневная свеча transaq_candles period=%d старше 7 дней (%s) — проверьте экспортёр", bondYieldTable, period, dateOnly(latest).Format("2006-01-02"))
+			}
+		}
+	}
+	query := bondYieldCalcQuery(calcDate, hasSec, hasCandles)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("%s: sql calc: %w", bondYieldTable, err)
@@ -361,6 +372,8 @@ func logTransaqSecInfo(ctx context.Context, conn driver.Conn) {
 		bondYieldTable, count)
 }
 
+// buildBondYieldRows — замороженный Go-оракул для parity-тестов; прод-путь
+// (Import) строит строки SQL-запросом bonds/yield_sql.go.
 func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflowUniverse,
 	securities map[string]transaqSecurityMeta, trades map[string]transaqTradePrice,
 	quotes map[string]transaqQuotePrice, candles map[string]transaqCandlePrice) []bondYieldRow {

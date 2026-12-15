@@ -73,7 +73,7 @@ INNER JOIN (
 ) AS l ON y.secid = l.secid AND y.date = l.date
 WHERE y.board IN ('TQCB', 'TQOB')`,
 	Comment: "Фактическая доходность облигаций MOEX на последнюю дату расчёта по каждому выпуску: " +
-		"цена и валюта из Transaq, полный график купонов/амортизации/оферт из MOEX bondization. " +
+		"цена — дневная свеча Transaq (transaq_candles period=5, последний завершённый день), валюта из Transaq, полный график купонов/амортизации/оферт из MOEX bondization. " +
 		"YTM/YTP/YTC/YTW — эффективная годовая доходность ACT/365 в % годовых; выбранная " +
 		"yield_to_put_or_maturity — к ближайшей будущей put-оферте, иначе к погашению. " +
 		"НКД считается из текущего купонного периода MOEX в валюте выпуска, а не из нулевого " +
@@ -119,13 +119,13 @@ var vCorporateFxBondTop = util.View{
            row_number() OVER (ORDER BY yield_to_put_or_maturity DESC, trade_count DESC, secid) AS rank
     FROM v_corporate_fx_bond_yield
     WHERE calculation_status = 'ok'
-      AND liquidity_status IN ('traded', 'quoted')
+      AND liquidity_status IN ('traded', 'quoted', 'daily')
       AND yield_to_put_or_maturity IS NOT NULL
 )
 ORDER BY rank`,
 	Comment: "Топ валютных корпоративных облигаций MOEX по фактической доходности к ближайшей " +
 		"put-оферте или погашению (yield_to_put_or_maturity): только строки с " +
-		"calculation_status='ok', ликвидностью traded/quoted и непустой доходностью. " +
+		"calculation_status='ok', ликвидностью traded/quoted/daily и непустой доходностью. " +
 		"rank — row_number по убыванию доходности, при равенстве — по числу сделок. " +
 		"Это аналитическая сортировка, а не инвестиционная рекомендация: кредитный рейтинг " +
 		"здесь не импортируется, risk_flags — эвристики (высокая доходность, отсутствие bid, " +
@@ -149,8 +149,8 @@ func bondYieldColumnComments() map[string]string {
 		"call_date":                    "Ближайшая будущая call-оферта из графика MOEX; NULL — оферты нет",
 		"yield_date":                   "Дата, к которой посчитана выбранная yield_to_put_or_maturity: put или погашение",
 		"yield_date_type":              "put — выбрана put-оферта; maturity — погашение",
-		"clean_price":                  "Чистая цена, % номинала; NULL — нет сделки/котировки/свечи",
-		"price_source":                 "Источник цены: transaq_trade — последняя сделка; transaq_quote — mid/bid/ask; transaq_candle — последний минутный close; пусто — no_price",
+		"clean_price":                  "Чистая цена, % номинала из дневной свечи Transaq (transaq_candles period=5, последний завершённый день); NULL — no_price",
+		"price_source":                 "Источник цены: transaq_candle — дневная свеча Transaq (transaq_candles period=5, последний завершённый день); пусто — no_price",
 		"price_time":                   "Время источника цены (Europe/Moscow); NULL — цены нет",
 		"accrued_interest":             "НКД в валюте выпуска из текущего купонного периода MOEX; NULL — график не дал периода",
 		"dirty_price":                  "Грязная цена в валюте выпуска: clean_price × face_value / 100 + accrued_interest",
@@ -164,19 +164,19 @@ func bondYieldColumnComments() map[string]string {
 		"duration":                     "Дюрация Маколея к горизонту yield_to_put_or_maturity (к put-оферте, иначе к погашению), лет; NULL — выбранная доходность не посчитана",
 		"modified_duration":            "Модифицированная дюрация = duration / (1 + yield_to_put_or_maturity/100), лет",
 		"cashflow_count":               "Число будущих денежных потоков (купоны, амортизация, погашение) от даты расчёта",
-		"bid":                          "Лучший bid из transaq_quotes по уровням с buy > 0, % номинала; NULL — нет",
-		"ask":                          "Лучший ask из transaq_quotes по уровням с Sell > 0, % номинала; NULL — нет",
-		"spread_bp":                    "Спред ask−bid к середине, б.п.; NULL — нет двусторонней котировки",
-		"trade_count":                  "Число публичных сделок за дату расчёта (МСК) из transaq_trades",
-		"last_trade_time":              "Время последней сделки в окне 30 дней (Europe/Moscow); NULL — сделок не было",
-		"liquidity_status":             "traded — цена из сделки; quoted — из котировки; stale — только минутный close; none — цены нет",
-		"risk_flags":                   "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, no_bid, no_trades, low_turnover, wide_spread, price_stale, put_within_90d, amortizing, yield_outlier, offer_price_assumed, floating_coupon_assumed, indexed_nominal. Это не кредитный рейтинг",
+		"bid":                          "NULL при дневных ценах; исторические снимки могли содержать bid из transaq_quotes",
+		"ask":                          "NULL при дневных ценах; исторические снимки могли содержать ask из transaq_quotes",
+		"spread_bp":                    "NULL при дневных ценах (bid/ask не собираются в калькуляторе)",
+		"trade_count":                  "0 при дневных ценах: transaq_trades в калькуляторе не используется",
+		"last_trade_time":              "NULL при дневных ценах",
+		"liquidity_status":             "daily — цена из дневной свечи Transaq; none — цены нет (исторические значения traded/quoted/stale сохранены для старых снимков)",
+		"risk_flags":                   "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, price_stale (>7 дней от дневной свечи), put_within_90d, amortizing, yield_outlier, offer_price_assumed, floating_coupon_assumed, indexed_nominal. Это не кредитный рейтинг",
 		"risk_level":                   "high/medium/low по risk_flags; агрегированная эвристика, не оценка кредитоспособности",
 		"calculation_status":           "ok — доходность посчитана; no_price — нет цены; unknown_coupon — будущий купон без суммы; missing_schedule — нет графика; missing_accrued — нет НКД; no_solution — бисекция не нашла корень; unsupported_perpetual — бессрочный выпуск",
 		"settle_date":                  "Дата расчётов T+1 (следующий будний день после date, Europe/Moscow); праздники не моделируются",
 		"lot_size":                     "Размер лота из transaq_securities (снимок каталога, без as-of); NULL — неизвестен, подстановка 1 запрещена",
-		"buy_price":                    "Исполнительная цена покупки: ask при наличии, иначе clean_price; % номинала",
-		"buy_price_source":             "База исполнительной цены: ask или clean_price:<price_source>",
+		"buy_price":                    "Цена для расчёта buy_*: дневная clean_price (ask не используется); % номинала",
+		"buy_price_source":             "База цены: clean_price:transaq_candle (исторические снимки могли содержать ask)",
 		"buy_ytm":                      "Доходность к погашению на buy_price, % годовых; NULL — не посчитана",
 		"buy_ytp":                      "Доходность к put-оферте на buy_price, % годовых",
 		"buy_ytc":                      "Доходность к call-оферте на buy_price, % годовых",

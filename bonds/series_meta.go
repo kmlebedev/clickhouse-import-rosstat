@@ -36,7 +36,7 @@ func bondSeriesMeta() []util.SeriesMeta {
 }
 
 const bondYieldOrigin = "bonds/bond_yield: v_bond_cashflow_calendar (MOEX ISS bondization) + " +
-	"transaq_securities / transaq_trades / transaq_quotes / transaq_candles"
+	"transaq_securities / transaq_candles (дневная история period=5)"
 
 func bondYieldSeriesEntry(series, title, unit, description string) util.SeriesMeta {
 	return util.SeriesMeta{
@@ -76,8 +76,8 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 			"Сумма текущего купона, аннуализированная по длине купонного периода MOEX, в % от "+
 				"номинала. Для флоатеров это ставка текущего периода, а не прогноз."),
 		bondYieldSeriesEntry("clean_price", "Чистая цена облигации", "% номинала",
-			"Последняя сделка Transaq, иначе mid/bid/ask котировки, иначе минутный close. "+
-				"NULL — no_price; price_source различает источник."),
+			"Дневная свеча Transaq из transaq_candles (period=5, последний завершённый день, close). "+
+				"NULL — no_price; price_source = transaq_candle."),
 		bondYieldSeriesEntry("dirty_price", "Грязная цена облигации", "валюта выпуска",
 			"clean_price × face_value / 100 + accrued_interest, в валюте выпуска. "+
 				"Для FX-бумаг это валютная цена, а не рублёвая."),
@@ -90,14 +90,14 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 		bondYieldSeriesEntry("modified_duration", "Модифицированная дюрация облигации", "лет",
 			"duration / (1 + yield_to_put_or_maturity/100): чувствительность цены к изменению доходности."),
 		bondYieldSeriesEntry("spread_bp", "Спред bid/ask облигации", "б.п.",
-			"(ask − bid) / середина × 10000 из transaq_quotes. NULL — нет двусторонней "+
-				"котировки; wide_spread в risk_flags ставится при spread > 200 б.п."),
+			"NULL при дневных ценах: bid/ask в калькуляторе не собираются; "+
+				"исторические снимки могли содержать спред из transaq_quotes."),
 		bondYieldSeriesEntry("buy_ytm", "Доходность к погашению на цене покупки", "% годовых",
-			"YTM на исполнительной цене buy_price (ask при наличии, иначе clean_price); % годовых ACT/365."),
+			"YTM на дневной цене clean_price (buy_price; ask не используется); % годовых ACT/365."),
 		bondYieldSeriesEntry("buy_ytp", "Доходность к put-оферте на цене покупки", "% годовых",
 			"YTP на buy_price: потоки до ближайшей put-оферты."),
 		bondYieldSeriesEntry("buy_ytw", "Худшая доходность на цене покупки", "% годовых",
-			"min(buy_ytm, buy_ytc): консервативная доходность на ask."),
+			"min(buy_ytm, buy_ytc) на дневной цене."),
 		bondYieldSeriesEntry("buy_yield_to_put_or_maturity", "Выбранная доходность на цене покупки", "% годовых",
 			"buy_ytp при наличии put, иначе buy_ytm; именно этот ряд сортирует v_bond_top."),
 	}

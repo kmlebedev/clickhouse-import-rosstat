@@ -238,7 +238,7 @@ func TestBondYieldViews(t *testing.T) {
 	}
 	for _, want := range []string{
 		"calculation_status = 'ok'",
-		"liquidity_status IN ('traded', 'quoted')",
+		"liquidity_status IN ('traded', 'quoted', 'daily')",
 		"ORDER BY yield_to_put_or_maturity DESC, trade_count DESC",
 		"AS rank",
 	} {
