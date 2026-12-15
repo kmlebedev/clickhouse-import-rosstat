@@ -36,7 +36,7 @@ func bondSeriesMeta() []util.SeriesMeta {
 }
 
 const bondYieldOrigin = "bonds/bond_yield: v_bond_cashflow_calendar (MOEX ISS bondization) + " +
-	"transaq_securities / transaq_trades / transaq_quotes / transaq_candles"
+	"transaq_securities / transaq_candles (дневная история period=5)"
 
 func bondYieldSeriesEntry(series, title, unit, description string) util.SeriesMeta {
 	return util.SeriesMeta{
@@ -76,8 +76,8 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 			"Сумма текущего купона, аннуализированная по длине купонного периода MOEX, в % от "+
 				"номинала. Для флоатеров это ставка текущего периода, а не прогноз."),
 		bondYieldSeriesEntry("clean_price", "Чистая цена облигации", "% номинала",
-			"Последняя сделка Transaq, иначе mid/bid/ask котировки, иначе минутный close. "+
-				"NULL — no_price; price_source различает источник."),
+			"Дневная свеча Transaq из transaq_candles (period=5, последний завершённый день, close). "+
+				"NULL — no_price; price_source = transaq_candle."),
 		bondYieldSeriesEntry("dirty_price", "Грязная цена облигации", "валюта выпуска",
 			"clean_price × face_value / 100 + accrued_interest, в валюте выпуска. "+
 				"Для FX-бумаг это валютная цена, а не рублёвая."),

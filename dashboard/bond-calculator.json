@@ -50,7 +50,7 @@
           }
         ],
         "title": "Сценарий: покрытие данных и ориентиры",
-        "description": "Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум исполнительной доходности, покрытие рейтингами ACRA. Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
+        "description": "Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум доходности по дневной цене Transaq (transaq_candles period=5, последний завершённый день), покрытие рейтингами ACRA. Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -200,7 +200,7 @@
           }
         ],
         "title": "Доходность vs дюрация",
-        "description": "Точечный график: x — дюрация Маколея на цене покупки (buy_duration), y — исполнительная доходность к put/погашению, цвет — кредитный срез. Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
+        "description": "Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — доходность к put/погашению, цвет — кредитный срез. Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -238,7 +238,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    round(buy_price, 2) AS \"Цена покупки\",\n    buy_price_source AS \"База цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, ₽\",\n    toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS \"Лотов в бюджет\",\n    round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    round(buy_price, 2) AS \"Цена, % номинала\",\n    buy_price_source AS \"Источник цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, ₽\",\n    toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS \"Лотов в бюджет\",\n    round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -246,7 +246,7 @@
           }
         ],
         "title": "TOP-N среза: что помещается в бюджет",
-        "description": "TOP-20 по исполнительной доходности внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
+        "description": "TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",

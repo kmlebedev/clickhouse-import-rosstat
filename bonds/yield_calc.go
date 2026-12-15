@@ -20,6 +20,8 @@ const (
 	priceSourceQuote  = "transaq_quote"
 	priceSourceCandle = "transaq_candle"
 
+	liquidityDaily = "daily"
+
 	liquidityTraded = "traded"
 	liquidityQuoted = "quoted"
 	liquidityStale  = "stale"
@@ -710,7 +712,7 @@ func liquidityStatus(price bondPrice) string {
 	case priceSourceQuote:
 		return liquidityQuoted
 	case priceSourceCandle:
-		return liquidityStale
+		return liquidityDaily
 	default:
 		return liquidityNone
 	}

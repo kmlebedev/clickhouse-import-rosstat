@@ -246,19 +246,11 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	if err != nil {
 		return 0, err
 	}
-	hasTrades, err := transaqTableExists(ctx, conn, "transaq_trades")
-	if err != nil {
-		return 0, err
-	}
-	hasQuotes, err := transaqTableExists(ctx, conn, "transaq_quotes")
-	if err != nil {
-		return 0, err
-	}
 	hasCandles, err := transaqTableExists(ctx, conn, "transaq_candles")
 	if err != nil {
 		return 0, err
 	}
-	query := bondYieldCalcQuery(calcDate, hasSec, hasTrades, hasQuotes, hasCandles)
+	query := bondYieldCalcQuery(calcDate, hasSec, hasCandles)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("%s: sql calc: %w", bondYieldTable, err)

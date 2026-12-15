@@ -106,8 +106,8 @@ const bcTopSQL = `SELECT
     credit_bucket AS "Кредит",
     duration_bucket AS "Дюрация",
     term_bucket AS "Срок",
-    round(buy_price, 2) AS "Цена покупки",
-    buy_price_source AS "База цены",
+    round(buy_price, 2) AS "Цена, % номинала",
+    buy_price_source AS "Источник цены",
     round(cost_total_per_lot, 2) AS "Лот с НКД, ₽",
     toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)) AS "Лотов в бюджет",
     round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2) AS "Остаток бюджета, ₽",
@@ -235,7 +235,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithVariable(bcCustomVariable("quality", "Качество/исполнение", "Все,clean,medium_flags,high_flags,illiquid,not_ok", "Все", "Расчёт, ликвидность и эвристики risk_flags")).
 		WithRow(dashboard.NewRowBuilder("Сценарий и покрытие").Id(bcHeaderRowID)).
 		WithPanel(bcStatPanel(1, "Сценарий: покрытие данных и ориентиры",
-			"Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум исполнительной доходности, покрытие рейтингами ACRA. "+
+			"Снимок v_bond_screen на глобальном as_of: число выпусков, доля доступных для TOP, медиана и максимум доходности по дневной цене Transaq (transaq_candles period=5, последний завершённый день), покрытие рейтингами ACRA. "+
 				"Пустой TOP при отсутствии Transaq-цен — ожидаемое no_price; смотри панель качества данных. Это аналитика до налогов и комиссий, не инвестиционная рекомендация.",
 			bcCoverageSQL)).
 		WithPanel(bcStatPanel(2, "Альтернативы: ставка, ОФЗ, вклад",
@@ -251,7 +251,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			Height(10).
 			WithTarget(tableQuery("A", bcMatrixSQL))).
 		WithPanel(echartsPanel(4, "Доходность vs дюрация",
-			"Точечный график: x — дюрация Маколея на цене покупки (buy_duration), y — исполнительная доходность к put/погашению, цвет — кредитный срез. "+
+			"Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — доходность к put/погашению, цвет — кредитный срез. "+
 				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
 			bcScatterJS,
 			tableQuery("A", bcScatterSQL)).
@@ -261,7 +261,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(5).
 			Title("TOP-N среза: что помещается в бюджет").
-			Description("TOP-20 по исполнительной доходности внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
+			Description("TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
 				"право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
 			Span(spanFull).
 			Height(12).

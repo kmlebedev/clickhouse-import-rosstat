@@ -15,7 +15,7 @@ import (
 )
 
 func TestBondYieldCalcQueryContract(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true, true)
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true)
 	for _, want := range []string{
 		"toDate('2026-12-14')",
 		"arrayFold", "range(if(s.4 = 1, 60, 0))", "isFinite", "pow(1 +",
@@ -38,7 +38,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 // 17 с на 26.11 и таймаут 300 с на 26.2; линейная цепочка — ~1 с. Каждая CTE
 // читается ровно один раз.
 func TestBondYieldCalcQueryLinearCTEChain(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true, true)
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true)
 	if strings.Contains(q, "UNION ALL") {
 		t.Fatal("calc SQL must not branch with UNION ALL")
 	}
@@ -60,13 +60,13 @@ func TestBondYieldCalcQueryLinearCTEChain(t *testing.T) {
 }
 
 func TestBondYieldCalcQueryEmptyTransaq(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), false, false, false, false)
-	for _, want := range []string{"secmeta AS", "trades AS", "quotes AS", "candles AS", "WHERE 0"} {
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), false, false)
+	for _, want := range []string{"secmeta AS", "candles AS", "WHERE 0"} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("empty-source query does not contain %q", want)
 		}
 	}
-	if strings.Contains(q, "FROM transaq_trades") || strings.Contains(q, "FROM transaq_quotes") {
+	if strings.Contains(q, "FROM transaq_trades") || strings.Contains(q, "FROM transaq_quotes") || strings.Contains(q, "FROM transaq_candles") {
 		t.Fatal("empty-source query still references absent transaq tables")
 	}
 }
@@ -203,17 +203,13 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Типы Transaq — как у transaq-clickhouse-exporter: sec_code/seccode —
-	// FixedString(16) с NUL-хвостом, цены Float32. JOIN с SECID MOEX (String)
-	// должен матчиться без ручной очистки, иначе на staging всё станет no_price.
+	// FixedString(16) с NUL-хвостом, цены Float32. Дневная история пишется в
+	// transaq_candles видом period=5 (ID вида 86400 секунд).
 	for _, ddl := range []string{
-		`CREATE TABLE transaq_trades (
-			time DateTime('Europe/Moscow'), sec_code LowCardinality(FixedString(16)),
-			board LowCardinality(String), price Float32
-		) ENGINE = ReplacingMergeTree() ORDER BY (board, sec_code, time)`,
-		`CREATE TABLE transaq_quotes (
-			time DateTime('Europe/Moscow'), board LowCardinality(String),
-			sec_code LowCardinality(FixedString(16)), price Float32, buy Int16, Sell Int16
-		) ENGINE = ReplacingMergeTree() ORDER BY (sec_code, board, price)`,
+		`CREATE TABLE transaq_candles (
+			date DateTime('Europe/Moscow'), sec_code LowCardinality(FixedString(16)),
+			period UInt16, open Float32, close Float32, high Float32, low Float32, volume UInt64
+		) ENGINE = ReplacingMergeTree() ORDER BY (date, sec_code, period)`,
 		`CREATE TABLE transaq_securities (
 			seccode FixedString(16), board String, lotsize UInt32, currency String
 		) ENGINE = ReplacingMergeTree() ORDER BY (seccode, board)`,
@@ -235,11 +231,7 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trBatch, err := conn.PrepareBatch(ctx, "INSERT INTO transaq_trades")
-	if err != nil {
-		t.Fatal(err)
-	}
-	qBatch, err := conn.PrepareBatch(ctx, "INSERT INTO transaq_quotes")
+	candleBatch, err := conn.PrepareBatch(ctx, "INSERT INTO transaq_candles")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +239,6 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now()
 	for _, c := range cases {
 		for _, r := range c.Rows {
 			var periodStart any
@@ -263,26 +254,19 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 			t.Fatal(err)
 		}
 		if c.CleanPrice != nil {
-			if err = trBatch.Append(now, c.SecID, c.Board, float32(*c.CleanPrice)); err != nil {
-				t.Fatal(err)
-			}
-			// ask = цена сделки → buy_* на ask обязаны совпасть с оракулом на clean;
-			// bid ниже на 1 п.п. даёт двусторонний стакан и spread_bp.
-			if err = qBatch.Append(now, c.Board, c.SecID, float32(*c.CleanPrice), int16(0), int16(5)); err != nil {
-				t.Fatal(err)
-			}
-			if err = qBatch.Append(now, c.Board, c.SecID, float32(*c.CleanPrice-1), int16(5), int16(0)); err != nil {
+			candleDate := time.Date(2025, 12, 30, 0, 0, 0, 0, time.UTC)
+			if err = candleBatch.Append(candleDate, c.SecID, uint16(5), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), uint64(1)); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	for _, b := range []interface{ Send() error }{cfBatch, trBatch, qBatch, secBatch} {
+	for _, b := range []interface{ Send() error }{cfBatch, candleBatch, secBatch} {
 		if err = b.Send(); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	query := bondYieldCalcQuery(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), true, true, true, false)
+	query := bondYieldCalcQuery(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), true, true)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		t.Fatal(err)
@@ -337,15 +321,21 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 		if c.CleanPrice == nil {
 			continue
 		}
-		if row.PriceSource != "transaq_trade" {
-			t.Fatalf("%s: SQL price_source = %q, want transaq_trade", c.Name, row.PriceSource)
+		if row.PriceSource != "transaq_candle" {
+			t.Fatalf("%s: SQL price_source = %q, want transaq_candle", c.Name, row.PriceSource)
 		}
-		if row.Bid == nil || row.Ask == nil || *row.Ask != *c.CleanPrice || *row.Bid != *c.CleanPrice-1 {
-			t.Fatalf("%s: SQL bid/ask = %v/%v, want %v/%v", c.Name, row.Bid, row.Ask, *c.CleanPrice-1, *c.CleanPrice)
+		if row.LiquidityStatus != "daily" {
+			t.Fatalf("%s: SQL liquidity_status = %q, want daily", c.Name, row.LiquidityStatus)
+		}
+		if row.CleanPrice == nil || !almostEqual(*row.CleanPrice, *c.CleanPrice, 1e-6) {
+			t.Fatalf("%s: SQL clean_price = %v, want %v", c.Name, row.CleanPrice, *c.CleanPrice)
+		}
+		if row.Bid != nil || row.Ask != nil {
+			t.Fatalf("%s: SQL bid/ask must be NULL for daily prices, got %v/%v", c.Name, row.Bid, row.Ask)
 		}
 		if c.Want.Status == "ok" {
-			if row.BuyPriceSource != "ask" {
-				t.Fatalf("%s: SQL buy_price_source = %q, want ask", c.Name, row.BuyPriceSource)
+			if row.BuyPriceSource != "clean_price:transaq_candle" {
+				t.Fatalf("%s: SQL buy_price_source = %q, want clean_price:transaq_candle", c.Name, row.BuyPriceSource)
 			}
 			checkSQLFloat("buy_ytm", row.BuyYTM, c.Want.YTM)
 			checkSQLFloat("buy_ytp", row.BuyYTP, c.Want.YTP)

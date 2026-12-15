@@ -145,7 +145,7 @@ b2 AS (
                    arrayExists(x -> x = 'amortizing', splitByChar(',', risk_flags)), 'amortizing',
                    arrayExists(x -> x = 'offer_price_assumed', splitByChar(',', risk_flags)), 'offer_assumed', 'fixed') AS structure_bucket,
            multiIf(calculation_status != 'ok', concat('not_ok:', calculation_status),
-                   liquidity_status NOT IN ('traded', 'quoted'), 'illiquid',
+                   liquidity_status NOT IN ('traded', 'quoted', 'daily'), 'illiquid',
                    risk_level = 'high', 'high_flags',
                    risk_level = 'medium', 'medium_flags', 'clean') AS quality_bucket
     FROM b1
@@ -156,7 +156,7 @@ b3 AS (
            toUInt8(calculation_status = 'ok'
                    AND (maturity_date IS NULL OR maturity_date > as_of)
                    AND buy_yield_to_put_or_maturity IS NOT NULL
-                   AND liquidity_status IN ('traded', 'quoted')
+                   AND liquidity_status IN ('traded', 'quoted', 'daily')
                    AND risk_level != 'high'
                    AND NOT arrayExists(x -> x IN ('price_stale', 'yield_outlier', 'no_bid'), splitByChar(',', risk_flags))) AS is_screenable,
            toUInt8(NOT arrayExists(x -> x IN ('floating_coupon_assumed', 'indexed_nominal', 'offer_price_assumed'), splitByChar(',', risk_flags))) AS is_clean_structure
@@ -234,7 +234,7 @@ FROM b4`,
 		"ask":                          "Лучший ask из снимка доходности, % номинала",
 		"buy_price":                    "Исполнительная цена покупки, % номинала",
 		"buy_price_source":             "ask или clean_price:<price_source>",
-		"price_source":                 "transaq_trade/transaq_quote/transaq_candle",
+		"price_source":                 "transaq_candle (дневная свеча period=5); старые снимки могут содержать transaq_trade/transaq_quote",
 		"price_time":                   "Время цены (Europe/Moscow)",
 		"spread_bp":                    "Спред ask−bid к середине, б.п.",
 		"trade_count":                  "Число сделок за дату расчёта",
@@ -242,7 +242,7 @@ FROM b4`,
 		"turnover":                     "Оборот из v_bond_liquidity (в валюте выпуска)",
 		"days_since_last_trade":        "Дней с последней сделки",
 		"quote_age_sec":                "Возраст последней котировки, сек",
-		"liquidity_status":             "traded/quoted/stale/none",
+		"liquidity_status":             "daily — дневная свеча; traded/quoted/stale — старые снимки; none — цены нет",
 		"ytm":                          "YTM на clean_price, % годовых ACT/365",
 		"ytp":                          "YTP на clean_price, % годовых",
 		"ytc":                          "YTC на clean_price, % годовых",

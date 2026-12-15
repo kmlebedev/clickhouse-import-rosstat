@@ -11,12 +11,10 @@ import (
 // бисекция эффективной доходности, дюрация, статусы, risk flags, горизонтные факты)
 // выполняется в ClickHouse; Go только подставляет дату расчёта и пустые CTE для
 // отсутствующих таблиц Transaq.
-func bondYieldCalcQuery(calcDate time.Time, hasSec, hasTrades, hasQuotes, hasCandles bool) string {
+func bondYieldCalcQuery(calcDate time.Time, hasSec, hasCandles bool) string {
 	q := bondYieldCalcSQL
 	q = strings.ReplaceAll(q, "{{CALC_DATE}}", calcDate.Format("2006-01-02"))
 	q = strings.ReplaceAll(q, "{{SECMETA_CTE}}", bondSecMetaCTE(hasSec))
-	q = strings.ReplaceAll(q, "{{TRADES_CTE}}", bondTradesCTE(hasTrades))
-	q = strings.ReplaceAll(q, "{{QUOTES_CTE}}", bondQuotesCTE(hasQuotes))
 	q = strings.ReplaceAll(q, "{{CANDLES_CTE}}", bondCandlesCTE(hasCandles))
 	return q
 }
@@ -41,59 +39,6 @@ func bondSecMetaCTE(has bool) string {
 )`
 }
 
-func bondTradesCTE(has bool) string {
-	if !has {
-		return `trades AS (
-    SELECT '' AS sec_code, '' AS board, toFloat64(0) AS last_price,
-           toDateTime(0, 'Europe/Moscow') AS last_time, toUInt32(0) AS trade_count,
-           toUInt8(0) AS present
-    WHERE 0
-)`
-	}
-	return `trades AS (
-    SELECT sec_code, board,
-           argMax(price, time) AS last_price,
-           max(time) AS last_time,
-           toUInt32(countIf(toDate(time, 'Europe/Moscow') = (SELECT calc_date FROM params))) AS trade_count,
-           toUInt8(1) AS present
-    FROM transaq_trades FINAL
-    WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
-    GROUP BY sec_code, board
-)`
-}
-
-func bondQuotesCTE(has bool) string {
-	if !has {
-		return `quotes AS (
-    SELECT '' AS sec_code, '' AS board, toFloat64(0) AS bid, toFloat64(0) AS ask,
-           toDateTime(0, 'Europe/Moscow') AS quote_time, toUInt8(0) AS present
-    WHERE 0
-)`
-	}
-	return `quotes AS (
-    SELECT sec_code, board,
-           toFloat64(maxIf(price, level_buy > 0)) AS bid,
-           toFloat64(minIf(price, level_sell > 0)) AS ask,
-           max(level_time) AS quote_time,
-           toUInt8(1) AS present
-    FROM (
-        SELECT sec_code, board, price, level_buy, level_sell, level_time,
-               max(level_time) OVER (PARTITION BY sec_code, board) AS last_time
-        FROM (
-            SELECT sec_code, board, price,
-                   argMax(buy, time) AS level_buy,
-                   argMax(Sell, time) AS level_sell,
-                   max(time) AS level_time
-            FROM transaq_quotes FINAL
-            WHERE board IN ('TQCB', 'TQOB') AND time >= now() - INTERVAL 30 DAY AND price > 0
-            GROUP BY sec_code, board, price
-        )
-    )
-    WHERE toDate(level_time, 'Europe/Moscow') = toDate(last_time, 'Europe/Moscow')
-    GROUP BY sec_code, board
-)`
-}
-
 func bondCandlesCTE(has bool) string {
 	if !has {
 		return `candles AS (
@@ -102,11 +47,14 @@ func bondCandlesCTE(has bool) string {
     WHERE 0
 )`
 	}
+	// transaq-clickhouse-exporter пишет дневную историю Transaq в transaq_candles
+	// видом свечей с period=5 (ID вида 86400 секунд на staging 2026-12-15); это
+	// единственный ценовой источник калькулятора: последний завершённый день.
 	return `candles AS (
     SELECT sec_code, argMax(close, date) AS last_close, max(date) AS last_time,
            toUInt8(1) AS present
-    FROM transaq_candles
-    WHERE period = 1 AND date >= now() - INTERVAL 30 DAY AND close > 0
+    FROM transaq_candles FINAL
+    WHERE period = 5 AND close > 0 AND date < toDate(now('Europe/Moscow'))
     GROUP BY sec_code
 )`
 }
@@ -136,8 +84,6 @@ cf AS (
     GROUP BY secid
 ),
 {{SECMETA_CTE}},
-{{TRADES_CTE}},
-{{QUOTES_CTE}},
 {{CANDLES_CTE}},
 m1a AS (
     SELECT cf.secid AS secid, cf.isin AS isin, cf.board AS board, cf.short_name AS short_name,
@@ -147,17 +93,10 @@ m1a AS (
            sm.lot_size AS lot_size,
            if(sm.currency != '', if(sm.currency = 'RUR', 'RUB', sm.currency),
               if(cf.currency = 'SUR', 'RUB', if(cf.currency = 'RUR', 'RUB', cf.currency))) AS cur,
-           t.present AS t_present, t.last_price AS last_price, t.last_time AS last_time, t.trade_count AS trade_count,
-           q.present AS q_present, q.bid AS q_bid, q.ask AS q_ask, q.quote_time AS quote_time,
-           c.present AS c_present, c.last_close AS last_close, c.last_time AS c_last_time,
-           toUInt8(q.present = 1 AND NOT (q.bid > 0 AND q.ask > 0 AND q.bid >= q.ask)
-                   AND (q.bid > 0 OR q.ask > 0)) AS q_valid,
-           if(q.bid > 0 AND q.ask > 0, (q.bid + q.ask) / 2, if(q.bid > 0, q.bid, q.ask)) AS q_price
+           c.present AS c_present, c.last_close AS last_close, c.last_time AS c_last_time
     FROM cf
     CROSS JOIN params p
     LEFT JOIN secmeta sm ON sm.secid = cf.secid AND sm.board = cf.board
-    LEFT JOIN trades t ON t.sec_code = cf.secid AND t.board = cf.board
-    LEFT JOIN quotes q ON q.sec_code = cf.secid AND q.board = cf.board
     LEFT JOIN candles c ON c.sec_code = cf.secid
     WHERE cf.board IN ('TQCB', 'TQOB') AND cf.instrument_type != 'offer'
 ),
@@ -165,21 +104,13 @@ m1b AS (
     SELECT secid, isin, board, short_name,
            if(instrument_type = '', if(board = 'TQOB', 'ofz_bond', 'corporate_bond'), instrument_type) AS instrument_type,
            cur AS currency, coupon_type, face_value, list_level, r, calc_date, settle_date, lot_size,
-           multiIf(t_present = 1 AND last_price > 0, 'transaq_trade',
-                   q_valid = 1 AND q_price > 0, 'transaq_quote',
-                   c_present = 1 AND last_close > 0, 'transaq_candle', '') AS price_source,
-           multiIf(t_present = 1 AND last_price > 0, toNullable(last_price),
-                   q_valid = 1 AND q_price > 0, toNullable(q_price),
-                   c_present = 1 AND last_close > 0, toNullable(last_close),
-                   CAST(NULL AS Nullable(Float64))) AS clean_price,
-           multiIf(t_present = 1 AND last_price > 0, toNullable(last_time),
-                   q_valid = 1 AND q_price > 0, toNullable(quote_time),
-                   c_present = 1 AND last_close > 0, toNullable(c_last_time),
-                   CAST(NULL AS Nullable(DateTime('Europe/Moscow')))) AS price_time,
-           if(q_valid = 1 AND q_bid > 0, toNullable(q_bid), CAST(NULL AS Nullable(Float64))) AS bid,
-           if(q_valid = 1 AND q_ask > 0, toNullable(q_ask), CAST(NULL AS Nullable(Float64))) AS ask,
-           if(t_present = 1, trade_count, toUInt32(0)) AS trade_count,
-           if(t_present = 1, toNullable(last_time), CAST(NULL AS Nullable(DateTime('Europe/Moscow')))) AS last_trade_time
+           if(c_present = 1 AND last_close > 0, 'transaq_candle', '') AS price_source,
+           if(c_present = 1 AND last_close > 0, toNullable(last_close), CAST(NULL AS Nullable(Float64))) AS clean_price,
+           if(c_present = 1 AND last_close > 0, toNullable(c_last_time), CAST(NULL AS Nullable(DateTime('Europe/Moscow')))) AS price_time,
+           CAST(NULL AS Nullable(Float64)) AS bid,
+           CAST(NULL AS Nullable(Float64)) AS ask,
+           toUInt32(0) AS trade_count,
+           CAST(NULL AS Nullable(DateTime('Europe/Moscow'))) AS last_trade_time
     FROM m1a
 ),
 m2 AS (
@@ -257,9 +188,7 @@ m6 AS (
               AND length(known_flows) > 0 AND has_redemption = 1 AND accrued_ok = 1
               AND clean_price IS NOT NULL AND clean_price > 0,
               next_c.3 * 365 / period_days / face_value * 100, CAST(NULL AS Nullable(Float64))) AS coupon_rate,
-           if(clean_price IS NOT NULL AND clean_price > 0 AND price_source = 'transaq_trade', 'traded',
-              if(clean_price IS NOT NULL AND clean_price > 0 AND price_source = 'transaq_quote', 'quoted',
-                 if(clean_price IS NOT NULL AND clean_price > 0 AND price_source = 'transaq_candle', 'stale', 'none'))) AS liquidity_status,
+           if(clean_price IS NOT NULL AND clean_price > 0, 'daily', 'none') AS liquidity_status,
            if(bid IS NOT NULL AND ask IS NOT NULL AND bid > 0 AND ask > 0 AND ask >= bid AND (bid + ask) > 0,
               (ask - bid) / ((bid + ask) / 2) * 10000, CAST(NULL AS Nullable(Float64))) AS spread_bp
     FROM m5
@@ -494,7 +423,6 @@ flags AS (
                if(has_put = 1 AND put_date != toDate(0) AND dateDiff('day', settle_date, put_date) <= 90, 'put_within_90d', ''),
                if((put_ok = 1 AND put_price <= 0) OR (call_ok = 1 AND call_price <= 0), 'offer_price_assumed', ''),
                if(liquidity_status = 'quoted' AND (bid IS NULL OR bid <= 0), 'no_bid', ''),
-               if(trade_count = 0 AND price_source != 'transaq_trade', 'no_trades', ''),
                if(trade_count > 0 AND trade_count < 3, 'low_turnover', ''),
                if(spread_bp IS NOT NULL AND spread_bp > 200, 'wide_spread', ''),
                if(price_time IS NOT NULL AND dateDiff('day', toDate(price_time), calc_date) > 3, 'price_stale', ''),
