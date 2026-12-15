@@ -209,6 +209,120 @@ func TestBondInstrumentDailyImporterPreservesObservation(t *testing.T) {
 	}
 }
 
+func TestBondInstrumentDailySameHashNewDateCreatesPITVersion(t *testing.T) {
+	var currentLot uint32
+	var currentFace float64
+	seen := map[string]bool{}
+	var allRows []bondInstrumentDailyRow
+
+	queryRowFn := func(query string, args ...any) driver.Row {
+		switch {
+		case strings.Contains(query, "system.tables"):
+			return &bondTestRow{values: []any{uint64(1)}}
+		case strings.Contains(query, "source_hash"):
+			hash, _ := args[0].(string)
+			if len(args) >= 2 {
+				d, ok := args[1].(time.Time)
+				if !ok {
+					return &bondTestRow{err: fmt.Errorf("date argument type %T", args[1])}
+				}
+				if seen[hash+"|"+dateOnly(d).Format(dateLayout)] {
+					return &bondTestRow{values: []any{uint64(1)}}
+				}
+				return &bondTestRow{values: []any{uint64(0)}}
+			}
+			// Старый гейт без даты: hash уже встречался на любой дате.
+			for key := range seen {
+				if strings.HasPrefix(key, hash+"|") {
+					return &bondTestRow{values: []any{uint64(1)}}
+				}
+			}
+			return &bondTestRow{values: []any{uint64(0)}}
+		default:
+			return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+		}
+	}
+	queryFn := func(query string, args ...any) (driver.Rows, error) {
+		switch {
+		case strings.Contains(query, "transaq_securities_info"):
+			return &bondTestRows{rows: [][]any{{
+				"AA", currentFace, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			}}}, nil
+		case strings.Contains(query, "transaq_securities"):
+			return &bondTestRows{rows: [][]any{{
+				"AA", boardTQCB, currentLot, uint8(4), float64(0.01), "RUB",
+			}}}, nil
+		default:
+			return nil, fmt.Errorf("unexpected Query: %s", query)
+		}
+	}
+	run := func(now time.Time, lot uint32, face float64) (int64, *bondTestConn) {
+		currentLot, currentFace = lot, face
+		conn := &bondTestConn{queryRowFn: queryRowFn, queryFn: queryFn, batch: &bondTestBatch{}}
+		imp := &bondInstrumentDaily{now: func() time.Time { return now }}
+		got, err := imp.Import(context.Background(), conn)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got > 0 {
+			rows := buildInstrumentDailyRows(dateOnly(now.In(moscowLocation)), now.UTC(), []instrumentCatalogRow{{
+				Board: boardTQCB, SecCode: "AA", Lotsize: &lot, Facevalue: &face,
+				Currency: "RUB", Minstep: floatPtr(0.01), Decimals: testU8(4), Status: instrumentStatusActive,
+			}})
+			for _, row := range rows {
+				seen[row.SourceHash+"|"+dateOnly(row.Date).Format(dateLayout)] = true
+				allRows = append(allRows, row)
+			}
+		}
+		return got, conn
+	}
+
+	now1 := time.Date(2026, 12, 1, 20, 0, 0, 0, time.UTC)
+	now2 := time.Date(2026, 12, 10, 20, 0, 0, 0, time.UTC)
+	now3 := time.Date(2026, 12, 20, 20, 0, 0, 0, time.UTC)
+	got, _ := run(now1, 10, 1000)
+	if got != 1 {
+		t.Fatalf("H1 Dec1 insert = %d, want 1", got)
+	}
+	got, _ = run(now2, 2, 500)
+	if got != 1 {
+		t.Fatalf("H2 Dec10 insert = %d, want 1", got)
+	}
+	// Каталог вернулся к H1 на новой дате: это новая PIT-версия, не no-op.
+	got, conn3 := run(now3, 10, 1000)
+	if got != 1 {
+		t.Fatalf("H1 Dec20 insert = %d, want 1 (new date must be a new PIT version despite seen hash)", got)
+	}
+	if len(conn3.batch.rows) != 1 {
+		t.Fatalf("H1 Dec20 batch rows = %d, want 1", len(conn3.batch.rows))
+	}
+	if len(allRows) != 3 {
+		t.Fatalf("stored PIT rows = %d, want 3", len(allRows))
+	}
+	h1Hash := allRows[0].SourceHash
+	if allRows[2].SourceHash != h1Hash || !allRows[2].Date.Equal(date(2026, time.December, 20)) {
+		t.Fatalf("third version = %+v, want H1 on Dec20", allRows[2])
+	}
+
+	// Повтор той же даты/hash — no-op.
+	now4 := time.Date(2026, 12, 20, 20, 30, 0, 0, time.UTC)
+	got, conn4 := run(now4, 10, 1000)
+	if got != 0 || len(conn4.batch.rows) != 0 {
+		t.Fatalf("same date/hash repeat must be no-op: rows=%d batch=%d", got, len(conn4.batch.rows))
+	}
+
+	// PIT после возврата H1: на Dec20 выбирается новый H1 (Dec20), не H2 (Dec10).
+	gotRow, ok := selectInstrumentVersion(allRows, boardTQCB, "AA", date(2026, time.December, 20), time.Date(2026, 12, 20, 23, 0, 0, 0, time.UTC))
+	if !ok || gotRow.SourceHash != h1Hash || !gotRow.Date.Equal(date(2026, time.December, 20)) || gotRow.Lotsize == nil || *gotRow.Lotsize != 10 {
+		t.Fatalf("Dec20 must select new H1 PIT version, got %+v ok=%v", gotRow, ok)
+	}
+	// До публикации Dec20 20:00 UTC ещё действует H2.
+	beforeReturn, ok := selectInstrumentVersion(allRows, boardTQCB, "AA", date(2026, time.December, 20), time.Date(2026, 12, 20, 19, 0, 0, 0, time.UTC))
+	if !ok || beforeReturn.SourceHash == h1Hash || beforeReturn.Lotsize == nil || *beforeReturn.Lotsize != 2 {
+		t.Fatalf("before Dec20 return H2 must still apply, got %+v ok=%v", beforeReturn, ok)
+	}
+}
+
 func TestBondInstrumentDailyRegisteredOnce(t *testing.T) {
 	if got := (&bondInstrumentDaily{}).Name(); got != bondInstrumentDailyImporter {
 		t.Fatalf("Name() = %q", got)

@@ -146,12 +146,13 @@ func (s *bondInstrumentDaily) Import(ctx context.Context, conn driver.Conn) (cou
 		return 0, nil
 	}
 	sourceHash := rows[0].SourceHash
-	known, err := instrumentVersionExists(ctx, conn, sourceHash)
+	known, err := instrumentVersionExists(ctx, conn, sourceHash, snapDate)
 	if err != nil {
 		return 0, err
 	}
 	if known {
-		log.Infof("%s: source_hash=%s уже наблюдён — no-op (observed_at не сдвигается)", bondInstrumentDailyTable, sourceHash)
+		log.Infof("%s: source_hash=%s date=%s уже наблюдён — no-op (observed_at не сдвигается)",
+			bondInstrumentDailyTable, sourceHash, snapDate.Format(dateLayout))
 		return 0, nil
 	}
 	batch, err := conn.PrepareBatch(ctx, bondInstrumentDailyInsert)
@@ -366,11 +367,12 @@ func formatOptionalFloat(v *float64) string {
 	return strconv.FormatFloat(*v, 'g', -1, 64)
 }
 
-func instrumentVersionExists(ctx context.Context, conn driver.Conn, sourceHash string) (bool, error) {
+func instrumentVersionExists(ctx context.Context, conn driver.Conn, sourceHash string, snapDate time.Time) (bool, error) {
 	var count uint64
 	if err := conn.QueryRow(ctx,
-		"SELECT count() FROM "+bondInstrumentDailyTable+" FINAL WHERE source_hash = ?", sourceHash).Scan(&count); err != nil {
-		return false, fmt.Errorf("%s: check source_hash: %w", bondInstrumentDailyTable, err)
+		"SELECT count() FROM "+bondInstrumentDailyTable+" FINAL WHERE source_hash = ? AND date = ?",
+		sourceHash, dateOnly(snapDate)).Scan(&count); err != nil {
+		return false, fmt.Errorf("%s: check source_hash/date: %w", bondInstrumentDailyTable, err)
 	}
 	return count > 0, nil
 }

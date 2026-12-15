@@ -1109,6 +1109,221 @@ func TestUniverseTapeCoverageRequiresIndependentEvidence(t *testing.T) {
 	}
 }
 
+type universeImportFixture struct {
+	existingCount     uint64
+	existingHash      string
+	existingImmutable uint64
+	calendar          []sessionCalendarRow
+	instruments       []bondInstrumentDailyRow
+	trades            [][]any
+	snapshots         [][]any
+}
+
+func newUniverseImportTestConn(fx universeImportFixture) *bondTestConn {
+	calRows := make([][]any, 0, len(fx.calendar))
+	for _, r := range fx.calendar {
+		calRows = append(calRows, []any{r.Date, r.Board, r.Regime, r.StartAt, r.EndAt, r.ObservedAt, r.EffectiveFrom, r.Source, r.SourceHash})
+	}
+	instRows := make([][]any, 0, len(fx.instruments))
+	for _, r := range fx.instruments {
+		var lotsize, facevalue, minstep, decimals any
+		if r.Lotsize != nil {
+			lotsize = *r.Lotsize
+		}
+		if r.Facevalue != nil {
+			facevalue = *r.Facevalue
+		}
+		if r.Minstep != nil {
+			minstep = *r.Minstep
+		}
+		if r.Decimals != nil {
+			decimals = *r.Decimals
+		}
+		instRows = append(instRows, []any{r.Date, r.Board, r.SecCode, lotsize, facevalue, r.Currency, minstep, decimals, r.Status, r.Source, r.SourceHash, r.ObservedAt})
+	}
+	return &bondTestConn{
+		queryRowFn: func(query string, args ...any) driver.Row {
+			switch {
+			case strings.Contains(query, "FROM "+bondResearchUniverseTable):
+				if strings.Contains(query, "countIf") {
+					return &bondTestRow{values: []any{fx.existingCount, fx.existingHash, fx.existingImmutable}}
+				}
+				return &bondTestRow{values: []any{fx.existingCount, fx.existingHash}}
+			case strings.Contains(query, "system.tables"):
+				if len(args) > 0 {
+					table, _ := args[0].(string)
+					switch table {
+					case bondSessionCalendarTable, bondInstrumentDailyTable, "transaq_trades", "transaq_orderbook_snapshots", bondFXSnapshotTable:
+						return &bondTestRow{values: []any{uint64(1)}}
+					}
+				}
+				return &bondTestRow{values: []any{uint64(0)}}
+			default:
+				return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+			}
+		},
+		queryFn: func(query string, args ...any) (driver.Rows, error) {
+			switch {
+			case strings.Contains(query, "transaq_orderbook_snapshots"):
+				return &bondTestRows{rows: fx.snapshots}, nil
+			case strings.Contains(query, "transaq_trades"):
+				return &bondTestRows{rows: fx.trades}, nil
+			case strings.Contains(query, "FROM bond_session_calendar"):
+				return &bondTestRows{rows: calRows}, nil
+			case strings.Contains(query, "bond_instrument_daily"):
+				return &bondTestRows{rows: instRows}, nil
+			case strings.Contains(query, "bond_fx_snapshot"):
+				return &bondTestRows{}, nil
+			default:
+				return nil, fmt.Errorf("unexpected Query: %s", query)
+			}
+		},
+		batch: &bondTestBatch{},
+	}
+}
+
+func universeInsertedRows(batch *bondTestBatch) [][]any {
+	out := make([][]any, 0, len(batch.rows))
+	for _, row := range batch.rows {
+		if len(row) == 29 {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func warmupUniverseFixtureData() ([]sessionCalendarRow, []bondInstrumentDailyRow) {
+	obs := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	days := testDays(19)
+	cal := testCalendarRows(days, boardTQCB, obs, date(2026, time.November, 1), strings.Repeat("c", 64))
+	inst := []bondInstrumentDailyRow{testInstrumentRow(boardTQCB, "A0", "RUB", obs)}
+	return cal, inst
+}
+
+func formedUniverseFixtureData() ([]sessionCalendarRow, []bondInstrumentDailyRow, [][]any, [][]any) {
+	obs := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	days := testDays(20)
+	cal := testCalendarRows(days, boardTQCB, obs, date(2026, time.November, 1), strings.Repeat("f", 64))
+	insts := make([]bondInstrumentDailyRow, 0, 10)
+	trades := make([][]any, 0, 10*len(days))
+	snapshots := make([][]any, 0, 10*len(days))
+	for i := 0; i < 10; i++ {
+		sec := fmt.Sprintf("A%d", i)
+		insts = append(insts, testInstrumentRow(boardTQCB, sec, "RUB", obs))
+		priceQty := float64((i + 1) * 100)
+		for _, day := range days {
+			trades = append(trades, []any{boardTQCB, sec, day, uint32(5), priceQty})
+			snapshots = append(snapshots, []any{boardTQCB, sec, day, uint32(1), float64(50)})
+		}
+	}
+	return cal, insts, trades, snapshots
+}
+
+func TestBondResearchUniverseWarmupCanBecomeFormedAndFormedIsImmutable(t *testing.T) {
+	monthEnv := "2027-01"
+	cutoff := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	createdWarmup := time.Date(2026, 12, 31, 18, 5, 0, 0, time.UTC)
+	createdFormed := time.Date(2026, 12, 31, 18, 10, 0, 0, time.UTC)
+	createdRepeat := time.Date(2026, 12, 31, 18, 15, 0, 0, time.UTC)
+	createdConflict := time.Date(2026, 12, 31, 18, 20, 0, 0, time.UTC)
+	t.Setenv(researchMonthEnv, monthEnv)
+	t.Setenv(researchCutoffEnv, cutoff.Format(time.RFC3339Nano))
+
+	warmCal, warmInst := warmupUniverseFixtureData()
+	warmFx := universeImportFixture{calendar: warmCal, instruments: warmInst}
+	connWarm := newUniverseImportTestConn(warmFx)
+	impWarm := &bondResearchUniverse{now: func() time.Time { return createdWarmup }}
+	got, err := impWarm.Import(context.Background(), connWarm)
+	if err != nil {
+		t.Fatalf("warmup import: %v", err)
+	}
+	if got != 1 {
+		t.Fatalf("warmup rows = %d, want 1", got)
+	}
+	warmRows := universeInsertedRows(connWarm.batch)
+	if len(warmRows) != 1 {
+		t.Fatalf("warmup inserted universe rows = %d, want 1", len(warmRows))
+	}
+	if warmRows[0][4] != universeStatusWarmup {
+		t.Fatalf("warmup status = %v, want %q", warmRows[0][4], universeStatusWarmup)
+	}
+	if created, ok := warmRows[0][27].(time.Time); !ok || !created.Equal(createdWarmup) {
+		t.Fatalf("warmup created_at = %#v, want %s", warmRows[0][27], createdWarmup)
+	}
+	warmHash := warmRows[0][26].(string)
+
+	// Same-input no-op для warmup: created_at не переписывается, новых строк нет.
+	warmFx.existingCount, warmFx.existingHash, warmFx.existingImmutable = uint64(len(warmRows)), warmHash, 0
+	connWarmNoop := newUniverseImportTestConn(warmFx)
+	got, err = (&bondResearchUniverse{now: func() time.Time { return createdWarmup.Add(time.Minute) }}).Import(context.Background(), connWarmNoop)
+	if err != nil {
+		t.Fatalf("warmup same-input no-op: %v", err)
+	}
+	if got != 0 || len(universeInsertedRows(connWarmNoop.batch)) != 0 {
+		t.Fatalf("warmup same-input must be no-op: rows=%d inserted=%d", got, len(universeInsertedRows(connWarmNoop.batch)))
+	}
+
+	formedCal, formedInst, formedTrades, formedSnaps := formedUniverseFixtureData()
+	formedFx := universeImportFixture{
+		existingCount: uint64(len(warmRows)), existingHash: warmHash, existingImmutable: 0,
+		calendar: formedCal, instruments: formedInst, trades: formedTrades, snapshots: formedSnaps,
+	}
+	connFormed := newUniverseImportTestConn(formedFx)
+	got, err = (&bondResearchUniverse{now: func() time.Time { return createdFormed }}).Import(context.Background(), connFormed)
+	if err != nil {
+		t.Fatalf("warmup -> formed replacement must be allowed: %v", err)
+	}
+	if got != 10 {
+		t.Fatalf("formed rows = %d, want 10", got)
+	}
+	formedRows := universeInsertedRows(connFormed.batch)
+	if len(formedRows) != 10 {
+		t.Fatalf("formed inserted universe rows = %d, want 10", len(formedRows))
+	}
+	for _, row := range formedRows {
+		if row[4] != universeStatusFormed {
+			t.Fatalf("replacement status = %v, want %q", row[4], universeStatusFormed)
+		}
+		if created, ok := row[27].(time.Time); !ok || !created.Equal(createdFormed) {
+			t.Fatalf("replacement created_at = %#v, want actual formation time %s (no backdating)", row[27], createdFormed)
+		}
+		if updated, ok := row[28].(time.Time); !ok || !updated.Equal(createdFormed) {
+			t.Fatalf("replacement updated_at = %#v, want %s", row[28], createdFormed)
+		}
+	}
+	formedHash := formedRows[0][26].(string)
+	if formedHash == warmHash {
+		t.Fatal("formed input_hash must differ from warmup input_hash")
+	}
+
+	// Same-input no-op для formed: created_at/updated_at сохраняются, новых строк нет.
+	formedFx.existingCount, formedFx.existingHash, formedFx.existingImmutable = uint64(len(formedRows)), formedHash, uint64(len(formedRows))
+	connFormedNoop := newUniverseImportTestConn(formedFx)
+	got, err = (&bondResearchUniverse{now: func() time.Time { return createdRepeat }}).Import(context.Background(), connFormedNoop)
+	if err != nil {
+		t.Fatalf("formed same-input no-op: %v", err)
+	}
+	if got != 0 || len(universeInsertedRows(connFormedNoop.batch)) != 0 {
+		t.Fatalf("formed same-input must be no-op: rows=%d inserted=%d", got, len(universeInsertedRows(connFormedNoop.batch)))
+	}
+
+	// Different input для formed — ошибка immutable membership, без записи.
+	changedFx := formedFx
+	changedFx.existingCount, changedFx.existingHash, changedFx.existingImmutable = uint64(len(formedRows)), formedHash, uint64(len(formedRows))
+	changedFx.instruments = append(append([]bondInstrumentDailyRow(nil), formedInst...), testInstrumentRow(boardTQCB, "A10", "RUB", time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)))
+	connConflict := newUniverseImportTestConn(changedFx)
+	got, err = (&bondResearchUniverse{now: func() time.Time { return createdConflict }}).Import(context.Background(), connConflict)
+	if err == nil {
+		t.Fatal("different input for already formed cohort must fail")
+	}
+	if !strings.Contains(err.Error(), "immutable") && !strings.Contains(err.Error(), "already formed") {
+		t.Fatalf("unexpected error for formed conflict: %v", err)
+	}
+	if got != 0 || len(universeInsertedRows(connConflict.batch)) != 0 {
+		t.Fatalf("formed conflict must not write: rows=%d inserted=%d", got, len(universeInsertedRows(connConflict.batch)))
+	}
+}
+
 func TestBondResearchDocsGrantsAndMCPCheck(t *testing.T) {
 	read := func(rel string) string {
 		t.Helper()

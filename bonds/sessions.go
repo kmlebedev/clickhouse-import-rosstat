@@ -126,12 +126,12 @@ func (s *bondSessionCalendar) Import(ctx context.Context, conn driver.Conn) (cou
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	exists, err := sessionCalendarVersionExists(ctx, conn, rows[0].SourceHash, rows[0].EffectiveFrom)
+	exists, err := sessionCalendarVersionState(ctx, conn, rows[0].SourceHash, rows[0].EffectiveFrom, rows)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%s: %w", bondSessionCalendarTable, err)
 	}
 	if exists {
-		log.Infof("%s: версия source_hash=%s effective_from=%s уже наблюдена — no-op (observed_at не сдвигается)",
+		log.Infof("%s: версия source_hash=%s effective_from=%s уже наблюдена с тем же содержимым — no-op (observed_at не сдвигается)",
 			bondSessionCalendarTable, rows[0].SourceHash, rows[0].EffectiveFrom.Format(dateLayout))
 		return 0, nil
 	}
@@ -165,14 +165,66 @@ func (s *bondSessionCalendar) Import(ctx context.Context, conn driver.Conn) (cou
 	return count, nil
 }
 
-func sessionCalendarVersionExists(ctx context.Context, conn driver.Conn, sourceHash string, effectiveFrom time.Time) (bool, error) {
-	var count uint64
-	if err := conn.QueryRow(ctx,
-		"SELECT count() FROM "+bondSessionCalendarTable+" FINAL WHERE source_hash = ? AND effective_from = ?",
-		sourceHash, dateOnly(effectiveFrom)).Scan(&count); err != nil {
-		return false, fmt.Errorf("%s: check version: %w", bondSessionCalendarTable, err)
+func sessionCalendarVersionState(ctx context.Context, conn driver.Conn, sourceHash string, effectiveFrom time.Time, newRows []sessionCalendarRow) (bool, error) {
+	rows, err := conn.Query(ctx,
+		"SELECT DISTINCT date, board, regime, start_at, end_at FROM "+bondSessionCalendarTable+
+			" FINAL WHERE source_hash = ? AND effective_from = ?",
+		sourceHash, dateOnly(effectiveFrom))
+	if err != nil {
+		return false, fmt.Errorf("check version: %w", err)
 	}
-	return count > 0, nil
+	var existing []sessionCalendarRow
+	for rows.Next() {
+		var row sessionCalendarRow
+		if err = rows.Scan(&row.Date, &row.Board, &row.Regime, &row.StartAt, &row.EndAt); err != nil {
+			_ = rows.Close()
+			return false, fmt.Errorf("scan existing version: %w", err)
+		}
+		existing = append(existing, row)
+	}
+	if err = rows.Err(); err != nil {
+		_ = rows.Close()
+		return false, fmt.Errorf("existing version rows: %w", err)
+	}
+	if err = rows.Close(); err != nil {
+		return false, fmt.Errorf("close existing version: %w", err)
+	}
+	if len(existing) == 0 {
+		return false, nil
+	}
+	if sessionCalendarContentHash(existing) != sessionCalendarContentHash(newRows) {
+		return true, fmt.Errorf("source_hash=%s effective_from=%s already observed with different interval content (existing %s, new %s); refusing silent no-op",
+			sourceHash, dateOnly(effectiveFrom).Format(dateLayout),
+			sessionCalendarContentHash(existing), sessionCalendarContentHash(newRows))
+	}
+	return true, nil
+}
+
+func sessionCalendarContentHash(rows []sessionCalendarRow) string {
+	normalized := append([]sessionCalendarRow(nil), rows...)
+	sort.Slice(normalized, func(i, j int) bool {
+		a, b := normalized[i], normalized[j]
+		if !a.Date.Equal(b.Date) {
+			return a.Date.Before(b.Date)
+		}
+		if a.Board != b.Board {
+			return a.Board < b.Board
+		}
+		if a.Regime != b.Regime {
+			return a.Regime < b.Regime
+		}
+		if !a.StartAt.Equal(b.StartAt) {
+			return a.StartAt.Before(b.StartAt)
+		}
+		return a.EndAt.Before(b.EndAt)
+	})
+	h := sha256.New()
+	for _, row := range normalized {
+		_, _ = fmt.Fprintf(h, "%s|%s|%s|%s|%s\n",
+			dateOnly(row.Date).Format(dateLayout), row.Board, row.Regime,
+			row.StartAt.UTC().Format(time.RFC3339Nano), row.EndAt.UTC().Format(time.RFC3339Nano))
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func parseSessionCalendarManifest(body []byte, observedAt time.Time) ([]sessionCalendarRow, error) {

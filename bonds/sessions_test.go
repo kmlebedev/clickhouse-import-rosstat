@@ -252,6 +252,16 @@ func TestBondSessionCalendarImporterNoOpPreservesFirstObservation(t *testing.T) 
 	t.Setenv(bondSessionCalendarFileEnv, file)
 
 	fixed := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	stored := [][]any{{
+		date(2026, time.December, 1), boardTQCB, sessionRegimeMain,
+		time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 15, 50, 0, 0, time.UTC),
+	}}
+	sessionQuery := func(query string, args ...any) (driver.Rows, error) {
+		if strings.Contains(query, "FROM "+bondSessionCalendarTable) {
+			return &bondTestRows{rows: stored}, nil
+		}
+		return nil, fmt.Errorf("unexpected Query: %s", query)
+	}
 	conn := &bondTestConn{
 		queryRowFn: func(query string, args ...any) driver.Row {
 			if strings.Contains(query, "SELECT count() FROM "+bondSessionCalendarTable) {
@@ -259,6 +269,7 @@ func TestBondSessionCalendarImporterNoOpPreservesFirstObservation(t *testing.T) 
 			}
 			return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
 		},
+		queryFn: sessionQuery,
 	}
 	imp := &bondSessionCalendar{now: func() time.Time { return fixed }}
 	got, err := imp.Import(context.Background(), conn)
@@ -276,6 +287,12 @@ func TestBondSessionCalendarImporterNoOpPreservesFirstObservation(t *testing.T) 
 				return &bondTestRow{values: []any{uint64(0)}}
 			}
 			return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+		},
+		queryFn: func(query string, args ...any) (driver.Rows, error) {
+			if strings.Contains(query, "FROM "+bondSessionCalendarTable) {
+				return &bondTestRows{}, nil
+			}
+			return nil, fmt.Errorf("unexpected Query: %s", query)
 		},
 		batch: &bondTestBatch{},
 	}
@@ -296,6 +313,77 @@ func TestBondSessionCalendarImporterNoOpPreservesFirstObservation(t *testing.T) 
 	}
 	if row[7] != "https://fs.moex.com/files/12345" || row[8] != strings.Repeat("a", 64) {
 		t.Fatalf("source/source_hash = %#v/%#v", row[7], row[8])
+	}
+}
+
+func TestBondSessionCalendarRejectsChangedIntervalsWithSameSourceHash(t *testing.T) {
+	intervals := []map[string]string{
+		{"date": "2026-12-01", "board": "TQCB", "regime": "main", "start_at": "2026-12-01T07:00:00Z", "end_at": "2026-12-01T15:50:00Z"},
+		{"date": "2026-12-02", "board": "TQCB", "regime": "main", "start_at": "2026-12-02T07:00:00Z", "end_at": "2026-12-02T15:50:00Z"},
+	}
+	body := validSessionManifestBody(t, "2026-12-01", intervals)
+	file := filepath.Join(t.TempDir(), "calendar.json")
+	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(bondSessionCalendarFileEnv, file)
+
+	stored := [][]any{
+		{date(2026, time.December, 1), boardTQCB, sessionRegimeMain,
+			time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 1, 15, 50, 0, 0, time.UTC)},
+		{date(2026, time.December, 2), boardTQCB, sessionRegimeMain,
+			time.Date(2026, 12, 2, 7, 0, 0, 0, time.UTC), time.Date(2026, 12, 2, 15, 50, 0, 0, time.UTC)},
+	}
+	storedConn := func() *bondTestConn {
+		return &bondTestConn{
+			queryRowFn: func(query string, args ...any) driver.Row {
+				if strings.Contains(query, "SELECT count() FROM "+bondSessionCalendarTable) {
+					return &bondTestRow{values: []any{uint64(len(stored))}}
+				}
+				return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+			},
+			queryFn: func(query string, args ...any) (driver.Rows, error) {
+				if strings.Contains(query, "FROM "+bondSessionCalendarTable) {
+					return &bondTestRows{rows: stored}, nil
+				}
+				return nil, fmt.Errorf("unexpected Query: %s", query)
+			},
+		}
+	}
+
+	// Same source_hash + effective_from, но изменённый интервал: не silent no-op, явная ошибка.
+	changed := []map[string]string{
+		{"date": "2026-12-01", "board": "TQCB", "regime": "main", "start_at": "2026-12-01T07:00:00Z", "end_at": "2026-12-01T15:50:00Z"},
+		{"date": "2026-12-02", "board": "TQCB", "regime": "main", "start_at": "2026-12-02T07:00:00Z", "end_at": "2026-12-02T12:00:00Z"},
+	}
+	if err := os.WriteFile(file, []byte(validSessionManifestBody(t, "2026-12-01", changed)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conn := storedConn()
+	imp := &bondSessionCalendar{now: func() time.Time { return time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC) }}
+	got, err := imp.Import(context.Background(), conn)
+	if err == nil {
+		t.Fatalf("changed intervals with same source_hash/effective_from must fail, got no-op rows=%d", got)
+	}
+	if !strings.Contains(err.Error(), "different interval content") && !strings.Contains(err.Error(), "source_hash") {
+		t.Fatalf("error must explain interval content conflict, got: %v", err)
+	}
+	if got != 0 || len(conn.prepareQueries) != 0 {
+		t.Fatalf("conflict must not write: rows=%d prepares=%d", got, len(conn.prepareQueries))
+	}
+
+	// Тот же набор интервалов в другом порядке манифеста — идентичный content, no-op.
+	reordered := []map[string]string{intervals[1], intervals[0]}
+	if err := os.WriteFile(file, []byte(validSessionManifestBody(t, "2026-12-01", reordered)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	conn2 := storedConn()
+	got, err = imp.Import(context.Background(), conn2)
+	if err != nil {
+		t.Fatalf("identical reordered content must be no-op: %v", err)
+	}
+	if got != 0 || len(conn2.prepareQueries) != 0 {
+		t.Fatalf("identical content must not write: rows=%d prepares=%d", got, len(conn2.prepareQueries))
 	}
 }
 

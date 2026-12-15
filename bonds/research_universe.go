@@ -645,21 +645,31 @@ func (s *bondResearchUniverse) Import(ctx context.Context, conn driver.Conn) (co
 	if err != nil {
 		return 0, err
 	}
-	var existing uint64
+	var existing, immutable uint64
 	var existingHash string
 	if err = conn.QueryRow(ctx,
-		"SELECT count(), any(input_hash) FROM "+bondResearchUniverseTable+" FINAL WHERE ruleset_version = ? AND universe_month = ?",
-		ruleset, monthDate).Scan(&existing, &existingHash); err != nil {
+		"SELECT count(), any(input_hash), countIf(universe_status != '"+universeStatusWarmup+"') FROM "+bondResearchUniverseTable+" FINAL WHERE ruleset_version = ? AND universe_month = ?",
+		ruleset, monthDate).Scan(&existing, &existingHash, &immutable); err != nil {
 		return 0, fmt.Errorf("%s: check existing cohort: %w", bondResearchUniverseTable, err)
 	}
 	if existing > 0 {
-		if existingHash != result.InputHash {
-			return 0, fmt.Errorf("%s: cohort %s/%s already formed with input_hash=%s, refusing different input_hash=%s (immutable membership)",
+		if immutable == 0 {
+			if existingHash == result.InputHash {
+				log.Infof("%s: warmup rows for %s/%s already observed (input_hash=%s) — no-op, created_at preserved",
+					bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash)
+				return 0, s.publish(ctx, conn)
+			}
+			log.Infof("%s: replacing warmup rows for %s/%s (old input_hash=%s, new input_hash=%s)",
 				bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash, result.InputHash)
+		} else {
+			if existingHash != result.InputHash {
+				return 0, fmt.Errorf("%s: cohort %s/%s already formed with input_hash=%s, refusing different input_hash=%s (immutable membership)",
+					bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash, result.InputHash)
+			}
+			log.Infof("%s: cohort %s/%s already formed (input_hash=%s) — no-op, created_at preserved",
+				bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash)
+			return 0, s.publish(ctx, conn)
 		}
-		log.Infof("%s: cohort %s/%s already formed (input_hash=%s) — no-op, created_at preserved",
-			bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash)
-		return 0, s.publish(ctx, conn)
 	}
 	if len(result.Rows) > 0 {
 		batch, batchErr := conn.PrepareBatch(ctx, bondResearchUniverseInsert)
