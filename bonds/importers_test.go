@@ -52,8 +52,8 @@ func TestMoexBondCashflowsRegisteredOnce(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("moex_bond_cashflows registered %d times, want 1", found)
 	}
-	if len(bondImporters) != 3 {
-		t.Fatalf("package registry = %d importers, want 3", len(bondImporters))
+	if len(bondImporters) != 7 {
+		t.Fatalf("package registry = %d importers, want 7", len(bondImporters))
 	}
 }
 

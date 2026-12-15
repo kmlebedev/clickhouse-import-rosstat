@@ -364,6 +364,23 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 **Не делать.** Не смешивать FX с рублёвым бюджетом и не прогнозировать курс; не считать
 купоны в окне гарантированным доходом без даты фиксации; не подменять рейтинг оценкой.
 
+### `research-bond-dislocations` — PIT-режимы, месячный ex-ante-юниверс и research export
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P1 |
+| Зависит от | `ofz-market/1.5`, `transaq-clickhouse-exporter` (raw L2), `txmlconnector-native` |
+| Issue | [#43](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/43) (внешний research-пункт) |
+| Статус | 🔶 In Review — Task 4: PIT sessions/instruments/FX, `bond_research_universe`, витрины и deterministic export; живая приёмка/применение views в общем ClickHouse не выполнялись |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-15-bond-dislocations-design.md), [plan](superpowers/plans/2026-12-15-bond-dislocations.md) |
+
+**Цель.** Versioned PIT-режимы и справочники (`bond_session_calendar`, `bond_instrument_daily`, prospective `bond_fx_snapshot`), месячный ex-ante-юниверс `bond-thin-v1` по TQCB/TQOB/TQOY (nearest-rank p60/p50, 20 основных дней formation, >=10 валидных дней и >=10 полных кандидатов на доску, `warmup`/`insufficient_candidates` без fallback) и публичные витрины `v_transaq_orderbook_main`, `v_bond_orderbook_minute`, `v_bond_research_universe`; сырые L2 остаются закрытыми, TQCB/TQOB/TQOY раздельны, `v_bond_liquidity` сохраняет прежний смысл TQCB/TQOB.
+
+**Критерий приёмки.** RED→GREEN тесты точных квантилей/медиан, 20/10 дней, PIT cutoff, FX `published_at`, NULL vs 0, отсутствия look-ahead/режимной контаминации, единиц raw L2, детерминированного CSV+SHA-256+manifest с явным cutoff, грантов и `mcp-check`; `make all`, `make docs-check`, `dagu validate dagu/bonds.yaml`; живой read-only MCP-check после применения views — владельцем.
+
+**Не делать.** Не использовать `cbr_currency_usd` для PIT, не делать synthetic backfill, не хардкодить часы в Go, не использовать approximate quantiles, не нормализовать raw L2 в RUB/лоты, не выдавать `kimi_reader` сырые таблицы, не формировать когорту до 20 дней formation.
+
 ---
 
 ## 5. Данные и витрины
@@ -380,6 +397,13 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | `v_corporate_fx_bond_top` | view | топ валютных корпоративных бумаг по доходности |
 | `v_transaq_net_flows` | view | минутные объёмы покупок/продаж и нетто по сделкам |
 | `v_transaq_net_flows_daily` | view | дневные объёмы покупок/продаж и нетто по сделкам |
+| `bond_session_calendar` | table | versioned PIT-календарь режимов сессий (O/C/evening/odd-lot/unknown) |
+| `bond_instrument_daily` | table | ежедневные PIT-версии справочника облигаций |
+| `bond_fx_snapshot` | table | prospective PIT FX-снимки CBR XML_daily |
+| `bond_research_universe` | table | месячный ex-ante-юниверс `bond-thin-v1` со всеми кандидатами |
+| `v_transaq_orderbook_main` | view | валидные основные полнолотовые снимки стакана в raw units |
+| `v_bond_orderbook_minute` | view | минутный ряд mid/spread/depth/gap по основному режиму |
+| `v_bond_research_universe` | view | кандидаты, метрики, пороги, selected и причины |
 
 Сырые таблицы не дублируются: используются `transaq_*`, `cbr_zcyc`, `ofz_curve`, `minfin_*`. Если для нового ряда нужна своя таблица — DDL по [ARCHITECTURE.md](../ARCHITECTURE.md) §6.2, `ReplacingMergeTree`, `LowCardinality(String)`, `Float64` для денежных/ценовых значений, каталог `series_catalog`, комментарии таблицы и колонок, грант `kimi_reader`.
 
@@ -444,5 +468,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.6` | 🔶 In Review: дашборд `transaq-trades` собран кодом (5 панелей в 2 рядах), артефакт `dashboard/transaq-trades.json`; приёмка — этим PR |
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
+| `research-bond-dislocations` | 🔶 In Review — Task 4: PIT/универс/витрины/export; live-приёмка views не выполнена |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.

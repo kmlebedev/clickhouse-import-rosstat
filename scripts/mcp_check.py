@@ -2243,6 +2243,57 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_liquidity_denied
                                  else raw_bond_liquidity[:200])
 
+            # Исследовательский контур bond-dislocations (research-bond-dislocations):
+            # новые витрины читаются (пустой результат = warmup до formation window,
+            # не ошибка), каталог описывает ряды, сырые L2 и PIT-таблицы закрыты.
+            for view_name in ("v_transaq_orderbook_main", "v_bond_orderbook_minute"):
+                view_res = text(await session.call_tool("run_query", {"query":
+                    f"SELECT count() AS n FROM {view_name}"}))
+                view_rows = result_rows(view_res)
+                failed += not expect(f"витрина {view_name} читается", view_rows is not None,
+                                     f"строк: {view_rows[0].get('n') if view_rows else None}; "
+                                     "0 до первого L2-прогона — ожидаемо" if view_rows is not None
+                                     else view_res[:200])
+            research_universe = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, countIf(selected = 1) AS selected, "
+                "uniqExact(ruleset_version) AS rulesets FROM v_bond_research_universe"}))
+            research_universe_rows = result_rows(research_universe)
+            failed += not expect("витрина v_bond_research_universe читается",
+                                 research_universe_rows is not None,
+                                 f"строк: {research_universe_rows[0].get('n') if research_universe_rows else None}, "
+                                 f"selected: {research_universe_rows[0].get('selected') if research_universe_rows else None}, "
+                                 "0 — warmup до полного formation window" if research_universe_rows is not None
+                                 else research_universe[:200])
+            research_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT countIf(source = 'bond_research_universe') AS universe, "
+                "countIf(source = 'bond_orderbook_minute') AS minute, "
+                "countIf(source = 'bond_fx_snapshot') AS fx FROM v_series_catalog "
+                "WHERE source IN ('bond_research_universe', 'bond_orderbook_minute', 'bond_fx_snapshot')"}))
+            research_catalog_rows = result_rows(research_catalog)
+            if research_catalog_rows:
+                research_catalog_ok = (research_catalog_rows[0].get("universe") == 3
+                                       and research_catalog_rows[0].get("minute") == 4
+                                       and research_catalog_rows[0].get("fx") == 1)
+                research_catalog_detail = (f"universe: {research_catalog_rows[0].get('universe')}, "
+                                           f"minute: {research_catalog_rows[0].get('minute')}, "
+                                           f"fx: {research_catalog_rows[0].get('fx')}, want 3/4/1 — прогнать "
+                                           "make import STAT=bond_research_universe")
+            else:
+                research_catalog_ok = False
+                research_catalog_detail = research_catalog[:200]
+            failed += not expect("каталог research-контура: 3+4+1 рядов",
+                                 research_catalog_ok, research_catalog_detail)
+            for table in ("transaq_orderbook_events", "transaq_orderbook_snapshots",
+                          "bond_session_calendar", "bond_instrument_daily",
+                          "bond_fx_snapshot", "bond_research_universe"):
+                raw = text(await session.call_tool("run_query", {"query": f"SELECT count() FROM {table}"}))
+                denied = "ACCESS_DENIED" in raw or "Not enough privileges" in raw
+                absent = "UNKNOWN_TABLE" in raw or "doesn't exist" in raw or "does not exist" in raw
+                failed += not expect(f"сырая {table} закрыта (research L2/PIT)",
+                                     denied or absent,
+                                     "отказ ClickHouse 497 или таблица ещё не создана (ожидаемо)"
+                                     if denied or absent else raw[:200])
+
             # Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue
             # #377): витрины читаются; v_vdo_issuer непуста и содержит proxy;
             # v_acra_ratings может быть пуста — WAF ACRA из dev-сети, это не сбой
