@@ -486,6 +486,39 @@ func bondTestAssign(dest, value any) error {
 			return fmt.Errorf("assign float64 from %T", value)
 		}
 		*d = v
+	case **uint32:
+		if value == nil {
+			*d = nil
+			return nil
+		}
+		v, ok := value.(uint32)
+		if !ok {
+			return fmt.Errorf("assign *uint32 from %T", value)
+		}
+		cp := v
+		*d = &cp
+	case **uint8:
+		if value == nil {
+			*d = nil
+			return nil
+		}
+		v, ok := value.(uint8)
+		if !ok {
+			return fmt.Errorf("assign *uint8 from %T", value)
+		}
+		cp := v
+		*d = &cp
+	case **float64:
+		if value == nil {
+			*d = nil
+			return nil
+		}
+		v, ok := value.(float64)
+		if !ok {
+			return fmt.Errorf("assign *float64 from %T", value)
+		}
+		cp := v
+		*d = &cp
 	case *bool:
 		v, ok := value.(bool)
 		if !ok {

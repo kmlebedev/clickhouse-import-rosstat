@@ -2,6 +2,7 @@ package bonds
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
 
 func testU32(v uint32) *uint32 { return &v }
@@ -1006,6 +1009,104 @@ func TestBondResearchViewCommentsMatchColumns(t *testing.T) {
 	check(vTransaqOrderbookMain.Name, vTransaqOrderbookMain.Select, vTransaqOrderbookMain.Columns)
 	check(vBondOrderbookMinute.Name, vBondOrderbookMinute.Select, vBondOrderbookMinute.Columns)
 	check(vBondResearchUniverse.Name, vBondResearchUniverse.Select, vBondResearchUniverse.Columns)
+}
+
+func TestUniverseTapeCoverageRequiresIndependentEvidence(t *testing.T) {
+	month := date(2027, time.January, 1)
+	cutoff := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	created := time.Date(2026, 12, 31, 18, 5, 0, 0, time.UTC)
+	observed := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	days := testDays(20)
+	cal := testCalendarRows(days, boardTQCB, observed, date(2026, time.November, 1), strings.Repeat("c", 64))
+	inst := testInstrumentRow(boardTQCB, "AA", "RUB", observed)
+
+	calRows := make([][]any, 0, len(cal))
+	for _, r := range cal {
+		calRows = append(calRows, []any{r.Date, r.Board, r.Regime, r.StartAt, r.EndAt, r.ObservedAt, r.EffectiveFrom, r.Source, r.SourceHash})
+	}
+	instRows := [][]any{{
+		inst.Date, inst.Board, inst.SecCode, uint32(1), float64(100), inst.Currency,
+		float64(0.01), uint8(4), inst.Status, inst.Source, inst.SourceHash, inst.ObservedAt,
+	}}
+	// Main-session snapshots есть (BookCovered), regular trades отсутствуют (нет
+	// независимого доказательства покрытия ленты сделок).
+	snapRows := make([][]any, 0, len(days))
+	for _, day := range days {
+		snapRows = append(snapRows, []any{boardTQCB, "AA", day, uint32(1), float64(50)})
+	}
+	conn := &bondTestConn{
+		queryRowFn: func(query string, args ...any) driver.Row {
+			if strings.Contains(query, "system.tables") {
+				return &bondTestRow{values: []any{uint64(1)}}
+			}
+			return &bondTestRow{err: fmt.Errorf("unexpected QueryRow: %s", query)}
+		},
+		queryFn: func(query string, args ...any) (driver.Rows, error) {
+			switch {
+			case strings.Contains(query, "transaq_orderbook_snapshots"):
+				return &bondTestRows{rows: snapRows}, nil
+			case strings.Contains(query, "transaq_trades"):
+				return &bondTestRows{}, nil
+			case strings.Contains(query, "FROM bond_session_calendar"):
+				return &bondTestRows{rows: calRows}, nil
+			case strings.Contains(query, "bond_instrument_daily"):
+				return &bondTestRows{rows: instRows}, nil
+			case strings.Contains(query, "bond_fx_snapshot"):
+				return &bondTestRows{}, nil
+			default:
+				return nil, fmt.Errorf("unexpected Query: %s", query)
+			}
+		},
+	}
+	input, err := loadResearchUniverseInput(context.Background(), conn, rulesetBondThinV1, month, cutoff, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(input.Days) != 20 {
+		t.Fatalf("loaded days = %d, want 20", len(input.Days))
+	}
+	for _, d := range input.Days {
+		if !d.BookCovered {
+			t.Fatalf("main snapshot must set BookCovered: %+v", d)
+		}
+		if d.TapeCovered {
+			t.Fatalf("L2/main snapshots must not prove tape coverage (TapeCovered=true): %+v", d)
+		}
+		if d.TradeCount != 0 {
+			t.Fatalf("expected zero trades in regression setup, got %d", d.TradeCount)
+		}
+	}
+	res, err := BuildResearchUniverse(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(res.Rows))
+	}
+	row := res.Rows[0]
+	if row.ValidDays != 0 || row.TradeCount != nil || row.ExclusionReason != exclusionInsufficientDays {
+		t.Fatalf("zero trades without independent tape coverage must be missing days, not 0: %+v", row)
+	}
+
+	// Явный TapeCovered=true в pure builder по-прежнему даёт валидный 0.
+	pure := testUniverseBase([]string{boardTQCB}, 20)
+	pure.Instruments = []bondInstrumentDailyRow{inst}
+	pure.Days = nil
+	for _, day := range days {
+		pure.Days = append(pure.Days, UniverseDayData{
+			Date: day, Board: boardTQCB, SecCode: "AA",
+			TradeCount: 0, PriceQtySum: 0, TapeCovered: true, BookCovered: true,
+			SpreadsBP: []float64{50},
+		})
+	}
+	pureRes, err := BuildResearchUniverse(pure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pureRow := pureRes.Rows[0]
+	if pureRow.ValidDays != 20 || pureRow.TradeCount == nil || *pureRow.TradeCount != 0 {
+		t.Fatalf("explicit TapeCovered=true must keep zero trades as 0: %+v", pureRow)
+	}
 }
 
 func TestBondResearchDocsGrantsAndMCPCheck(t *testing.T) {

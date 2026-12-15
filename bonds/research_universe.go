@@ -97,6 +97,8 @@ type UniverseDayData struct {
 	SecCode     string
 	TradeCount  uint32
 	PriceQtySum float64
+	// TapeCovered must come from independent tape-coverage evidence (or a
+	// non-zero TradeCount); BookCovered from main-session orderbook snapshots.
 	TapeCovered bool
 	BookCovered bool
 	SpreadsBP   []float64
@@ -884,8 +886,10 @@ func loadResearchUniverseInput(ctx context.Context, conn driver.Conn, ruleset st
 			}
 			d := getDay(board, sec, day)
 			if snapshots > 0 {
+				// L2/main snapshots prove only book-stream coverage; they are not
+				// independent evidence of trade-tape coverage. A zero-trade day
+				// without explicit TapeCovered stays missing, never 0.
 				d.BookCovered = true
-				d.TapeCovered = true
 			}
 			if spread != nil {
 				d.SpreadsBP = append(d.SpreadsBP, *spread)
