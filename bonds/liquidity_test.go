@@ -215,3 +215,55 @@ func TestBondLiquidityTradesQueryCastsFloat32Price(t *testing.T) {
 		}
 	}
 }
+
+// Снимки L2-стакана экспортёра: bid_px по убыванию, ask_px по возрастанию,
+// последний снимок за 7 дней, только TQCB/TQOB.
+func TestBondLiquiditySnapshotsQueryContract(t *testing.T) {
+	for _, want := range []string{
+		"FROM transaq_orderbook_snapshots",
+		"argMax(bid_px, (observed_at, source_seq)) AS bids",
+		"argMax(ask_px, (observed_at, source_seq)) AS asks",
+		"if(length(bids) > 0, bids[1], 0) AS bid",
+		"if(length(asks) > 0, asks[1], 0) AS ask",
+		"toDateTime(max(observed_at), 'Europe/Moscow') AS quote_time",
+		"board IN ('TQCB', 'TQOB')",
+		"observed_at >= now() - INTERVAL 7 DAY",
+		"GROUP BY sec_code, board",
+	} {
+		if !strings.Contains(readLiquiditySnapshotsQuery, want) {
+			t.Fatalf("readLiquiditySnapshotsQuery does not contain %q:\n%s", want, readLiquiditySnapshotsQuery)
+		}
+	}
+	if strings.Contains(readLiquiditySnapshotsQuery, "transaq_quotes") {
+		t.Fatal("snapshot query must not read legacy transaq_quotes")
+	}
+}
+
+func TestMergeLiquidityQuotesPrefersSnapshots(t *testing.T) {
+	at := time.Date(2026, time.December, 16, 15, 0, 0, 0, moscowLocation)
+	snapshots := map[string]liquidityQuote{
+		"BOTH|TQCB":  newLiquidityQuote(99.5, 100.5, at),
+		"EMPTY|TQOB": newLiquidityQuote(0, 0, at), // пустой снимок авторитетен
+	}
+	legacy := map[string]liquidityQuote{
+		"BOTH|TQCB":   newLiquidityQuote(90, 110, at.Add(-time.Hour)),
+		"EMPTY|TQOB":  newLiquidityQuote(95, 96, at.Add(-time.Hour)), // фантомные уровни
+		"LEGACY|TQCB": newLiquidityQuote(98, 0, at.Add(-time.Hour)),
+	}
+	merged, fromLegacy := mergeLiquidityQuotes(snapshots, legacy)
+	if len(merged) != 3 || fromLegacy != 1 {
+		t.Fatalf("merged = %d, fromLegacy = %d, want 3 and 1", len(merged), fromLegacy)
+	}
+	both := merged["BOTH|TQCB"]
+	if both.Bid == nil || *both.Bid != 99.5 || both.Ask == nil || *both.Ask != 100.5 || !both.Time.Equal(at) {
+		t.Fatalf("snapshot must win: %+v", both)
+	}
+	empty := merged["EMPTY|TQOB"]
+	if empty.Bid != nil || empty.Ask != nil || !empty.Time.Equal(at) {
+		t.Fatalf("empty snapshot must not fall back to legacy levels: %+v", empty)
+	}
+	fallback := merged["LEGACY|TQCB"]
+	if fallback.Bid == nil || *fallback.Bid != 98 || fallback.Ask != nil {
+		t.Fatalf("symbol without snapshot must use legacy: %+v", fallback)
+	}
+}
