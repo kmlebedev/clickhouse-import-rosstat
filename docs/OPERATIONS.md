@@ -31,9 +31,6 @@
 
 Разворачивает четыре компонента на хост `palmshell`: бинарник `clickhouse-import-rosstat`, планировщик `dagu` v2.18.2, MCP-сервер `mcp-clickhouse` 0.7.0 (HTTP, read-only) и MLflow (`127.0.0.1:5000`, SQLite + локальные артефакты). Обычный деплой ClickHouse и Grafana на хосте не трогает; ClickHouse обновляется отдельно через Ansible-плейбук `clickhouse-upgrade.yml` (офлайн-бэкап данных, точные версии пакетов, проверка и автоматический откат).
 
-Разворачивает четыре компонента на хост `palmshell`: бинарник `clickhouse-import-rosstat`, планировщик `dagu` v2.18.2, MCP-сервер `mcp-clickhouse` 0.7.0 (HTTP, read-only) и MLflow (`127.0.0.1:5000`, SQLite + локальные артефакты). Обычный деплой ClickHouse и Grafana на хосте не трогает; ClickHouse обновляется отдельно через Ansible-цель `make deploy-staging-clickhouse` (`deploy/staging/ansible/README.md`): офлайн-бэкап данных, точные версии пакетов, проверка и автоматический откат. Артефакты — `deploy/staging/`, порядок и отладка — `deploy/staging/README.md`.
-
-
 Актуальные команды (из клона `rosstat-infra`, см. `ansible/README.md` и `docs/RUNBOOK.md`):
 
 ```bash
