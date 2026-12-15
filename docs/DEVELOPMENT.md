@@ -32,12 +32,11 @@
 | `make mcp-run` | запустить MCP-сервер `mcp-clickhouse` в stdio вручную (нужен `CLICKHOUSE_PASSWORD`) |
 | `make mcp-user` | создать пользователя `kimi_reader` и выдать `GRANT SELECT` на витрины из `sql/mcp_kimi_reader.sql` (нужен `CLICKHOUSE_PASSWORD`, запущенный ClickHouse) |
 | `make mcp-check` | smoke-проверка MCP: инструменты, витрины, отказ на сырые таблицы; отдельно — артефакты фаз 3 и wgc-контура: витрины `v_gold_forecasts`, `v_gold_etf_flows` и `v_cb_gold_dynamics`, каталоги `webbridge` (20 рядов) и `wgc` (34 ряда), резолв `v_forecast_accuracy` и запрет сырой `gold_forecasts` (нужен `CLICKHOUSE_PASSWORD`, запущенный ClickHouse). Адрес переопределяется: `MCP_CHECK_HOST`/`MCP_CHECK_PORT` — для проверки staging через туннель |
-| `make deploy` | алиас `make deploy-staging`: единственный стенд проекта — staging (см. «Деплой на staging») |
-| `make deploy-staging` | развернуть на staging бинарник, `dagu`, `mcp-clickhouse`, `mcp-grafana` и `mlflow` (см. «Деплой на staging») |
-| `make deploy-staging-binary` / `-dagu` / `-mcp` / `-mcp-grafana` | точечно: только бинарник, только dagu, только MCP ClickHouse, только MCP Grafana |
-| `make upgrade-staging` | обновить **только** dagu, mcp-clickhouse, mcp-grafana и mlflow до версий из репозитория (без `apt upgrade`) |
-| `make deploy-staging-clickhouse` | обновить ClickHouse на staging через Ansible (`deploy/staging/ansible/README.md`): офлайн-бэкап, точные версии пакетов, проверка и откат |
-| `make mcp-user-staging` | создать `kimi_reader` на staging (нужны `CLICKHOUSE_PASSWORD` и `CH_SETUP_PASSWORD`) |
+| `make deploy` / `make deploy-staging` | устарело (заглушка `exit 1`): staging-деплой перенесён в rosstat-infra (`ansible/site.yml`, `docs/RUNBOOK.md`) |
+| `make deploy-staging-binary` / `-dagu` / `-mcp` / `-mcp-grafana` / `-data` / `-preflight` / `-smoke` | устарело (заглушки): соответствующие роли — в rosstat-infra |
+| `make upgrade-staging` | устарело (заглушка): обновление сервисов — `ansible/site.yml` и `ansible/clickhouse-upgrade.yml` в rosstat-infra |
+| `make deploy-staging-clickhouse` | устарело (заглушка): ClickHouse-upgrade — `ansible/clickhouse-upgrade.yml` в rosstat-infra |
+| `make mcp-user-staging` | устарело (заглушка): `kimi_reader` создаёт/проверяет роль `clickhouse_reader` в `ansible/site.yml` |
 | `make grafana-build` | сгенерировать артефакты `dashboard/<uid>.json` всех трёх дашбордов (`gold-thesis`, `key-rate-publications`, `finance-polyus`) из кода модуля `grafana/` (grafana-foundation-sdk). Детерминирована: повторный прогон не меняет артефакты |
 | `make grafana-validate` | `go vet` и тесты модуля `grafana/` (состав панелей всех трёх дашбордов и ряд негативных правил `Validate`). Серверная `gcx resources validate` сюда не входит — она требует живого инстанса и кредов (рабочая форма — в комментарии цели; на стенде даёт `✔ No errors found`) |
 | `make grafana-up` / `make grafana-down` | поднять/остановить локальный стенд Grafana (brew-Grafana 13.2.3; данные, логи и плагины в `$(GF_DIR)`, провижининг — `grafana/provisioning`, порт 3000). Плагин `grafana-clickhouse-datasource` 4.3.2 ставится сам; системный `brew services` не используется |
@@ -46,8 +45,8 @@
 | `make grafana-mcp-check` | end-to-end smoke Grafana MCP: read-only инструменты, отсутствие `update_dashboard`, датасорс `ch-rosstat`, дашборд `gold-thesis`, сводка по uid. По умолчанию stdio к локальному стенду; `GRAFANA_MCP_URL=http://localhost:8001/mcp` — staging через туннель |
 | `make grafana-check` | smoke задеплоенных дашбордов: по каждому uid из `DASHBOARDS` — `GET /api/dashboards/uid/<uid>` = 200 и первые панели отдают точки (SQL берётся из самого дашборда, снятого со стенда; цикл останавливается на первой ошибке). Нужны `GRAFANA_TEST_URL` и `GRAFANA_TEST_TOKEN` |
 | `make grafana-deploy-test` | выгрузить все три дашборда на тест-стенд (`gcx resources push dashboards --path dashboard/<uid>.json` по списку `DASHBOARDS`) и прогнать `grafana-check`. Идемпотентна: повторный push не создаёт дубль, растёт только `version` |
-| `make grafana-provision-staging` | идемпотентно разложить провижининг датасорса на staging: шаблон `deploy/staging/grafana-datasource.yaml`, пароль подставляется на хосте из env-файла, результат — `root:grafana 640`, переустановка только при отличии sha256 |
-| `make grafana-deploy-staging` | staging-деплой через туннель `:3001`: проверка токена → доступность → `grafana-provision-staging` → push всех трёх дашбордов → smoke по всем трём uid. Нужен `GRAFANA_STAGING_TOKEN` |
+| `make grafana-provision-staging` | устарело (заглушка): провижининг — роль `grafana_provisioning` в `ansible/site.yml` rosstat-infra |
+| `make grafana-deploy-staging` | устарело (заглушка): push/smoke дашбордов — `ansible/grafana-dashboards.yml` rosstat-infra |
 
 Пункт роадмапа ведётся через GitHub issue с составным ID `<slug>/<item-id>`: шаблоны — [`.github/ISSUE_TEMPLATE/roadmap-item.yml`](../.github/ISSUE_TEMPLATE/roadmap-item.yml) и [`.github/pull_request_template.md`](../.github/pull_request_template.md); операции — скил `github-tracker` ([`.kimi-code/skills/github-tracker/SKILL.md`](../.kimi-code/skills/github-tracker/SKILL.md)); правила — [docs/ROADMAP_INDEX.md](ROADMAP_INDEX.md) и правило 12 [AGENTS.md](../AGENTS.md).
 

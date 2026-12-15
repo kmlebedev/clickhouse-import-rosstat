@@ -4,11 +4,11 @@
 
 ## Оркестрация (Dagu)
 
-Расписания описаны в `dagu/*.yaml`: `type: chain`, `overlap_policy: skip`, каждый шаг запускает бинарник с `CLICKHOUSE_IMPORT_STAT=<имя>`, ретраи — 3 попытки с паузой 300 с. На staging `base.yaml` — deploy-артефакт [`deploy/staging/dagu-base.yaml`](../deploy/staging/dagu-base.yaml) (ставится `make deploy-staging-dagu-base`): он задаёт `env` шагов (`ROSSTAT_IMPORT_BIN`, `CLICKHOUSE_URL`, ключи источников) и SMTP-уведомления, а секреты остаются в `/etc/clickhouse-import-rosstat.env` (права `600`, вне git). Без секции `env` шаг `run: "$ROSSTAT_IMPORT_BIN"` — пустая команда: dagu рапортует `succeeded`, импорт не выполняется (инцидент staging 2026-10-25). Внутри домена зависимости задаются через `depends`; между DAG зависимостей нет (см. `gold.yaml`: шаг `cbr_currency_usd` стоит внутри DAG). Отдельный `dagu/dcf.yaml` использует именно это свойство DAG-а: `type: chain` исполняет `dcf_mine_plans` строго до `dcf_engine`, и «сид раньше расчёта» — гарантия расписания, а не только порядок ручных команд (Finding 3 финального ревью). **Шага уточнённого AISC-сида в `dagu/dcf.yaml` нет** — он применяется вручную (см. «Что импортируется» и «Ограничения»); DAG содержит ровно два шага, и придумывать третий не нужно.
+Расписания описаны в `dagu/*.yaml`: `type: chain`, `overlap_policy: skip`, каждый шаг запускает бинарник с `CLICKHOUSE_IMPORT_STAT=<имя>`, ретраи — 3 попытки с паузой 300 с. На staging `base.yaml` — deploy-артефакт [`ansible/roles/dagu/templates/dagu-base.yaml.j2 (rosstat-infra)`](../ansible/roles/dagu/templates/dagu-base.yaml.j2 (rosstat-infra)) (ставится `make deploy-staging-dagu-base`): он задаёт `env` шагов (`ROSSTAT_IMPORT_BIN`, `CLICKHOUSE_URL`, ключи источников) и SMTP-уведомления, а секреты остаются в `/etc/clickhouse-import-rosstat.env` (права `600`, вне git). Без секции `env` шаг `run: "$ROSSTAT_IMPORT_BIN"` — пустая команда: dagu рапортует `succeeded`, импорт не выполняется (инцидент staging 2026-10-25). Внутри домена зависимости задаются через `depends`; между DAG зависимостей нет (см. `gold.yaml`: шаг `cbr_currency_usd` стоит внутри DAG). Отдельный `dagu/dcf.yaml` использует именно это свойство DAG-а: `type: chain` исполняет `dcf_mine_plans` строго до `dcf_engine`, и «сид раньше расчёта» — гарантия расписания, а не только порядок ручных команд (Finding 3 финального ревью). **Шага уточнённого AISC-сида в `dagu/dcf.yaml` нет** — он применяется вручную (см. «Что импортируется» и «Ограничения»); DAG содержит ровно два шага, и придумывать третий не нужно.
 
 Запуск одного DAG вручную: `dagu start dagu/gold.yaml` (dev-окружение Dagu должно видеть `ROSSTAT_IMPORT_BIN` и `CLICKHOUSE_URL` через `base.yaml`).
 
-**Уведомления о падении импорта.** `deploy/staging/dagu-base.yaml` задаёт `smtp` и `mail_on.failure: true`: после 3 ретраев шага dagu отправляет письмо с префиксом `[DAGU palmshell]` и логами на `MAIL_TO` — адрес шлюза CMC, который пересылает письмо в SMS. Проверка — `make deploy-staging-notify-test` (заведомо падающий DAG, в deploy не входит); `deploy-staging-preflight` требует непустые `SMTP_*`/`MAIL_*`, а `deploy-staging-smoke` проверяет, что шаг видит `ROSSTAT_IMPORT_BIN` и `CLICKHOUSE_URL`.
+**Уведомления о падении импорта.** `ansible/roles/dagu/templates/dagu-base.yaml.j2 (rosstat-infra)` задаёт `smtp` и `mail_on.failure: true`: после 3 ретраев шага dagu отправляет письмо с префиксом `[DAGU palmshell]` и логами на `MAIL_TO` — адрес шлюза CMC, который пересылает письмо в SMS. Проверка — `make deploy-staging-notify-test` (заведомо падающий DAG, в deploy не входит); `deploy-staging-preflight` требует непустые `SMTP_*`/`MAIL_*`, а `deploy-staging-smoke` проверяет, что шаг видит `ROSSTAT_IMPORT_BIN` и `CLICKHOUSE_URL`.
 
 ## ML-эксперименты
 
@@ -18,7 +18,7 @@
 - Запись паспорта и fold-предсказаний делает модель в `bi-ml-models` (`ML_LOG=1`); при недоступном ClickHouse — локальный fallback `build/ml-runs/<run_id>/` на стороне модели.
 - `forecast_log` пишется только через ingest (`POST /v1/key_rate_forecast`, `tools/forecast_log.py` в `bi-ml-models`); факт резолвит `forecast_resolve` (`dagu/forecast.yaml`), live-точность — `v_ml_live_accuracy` (создаётся `make import STAT=key_rate_views`).
 - Gate, shadow/canary, промоушен и `ml-live-check` — команды `bi-ml-models`; Grafana-алерты `ml-live-degradation`/`ml-live-freshness` остаются здесь (`grafana/provisioning/alerting/ml-live.yaml`).
-- MLflow: канонический backend — staging (юнит в архиве `deploy/staging/mlflow.service`; деплой — `ansible/site.yml`, upgrade — `ansible/mlflow-upgrade.yml` в rosstat-infra); клиентские команды и локальный dev-сервер — в `bi-ml-models`.
+- MLflow: канонический backend — staging (юнит в архиве `ansible/roles/mlflow (rosstat-infra)`; деплой — `ansible/site.yml`, upgrade — `ansible/mlflow-upgrade.yml` в rosstat-infra); клиентские команды и локальный dev-сервер — в `bi-ml-models`.
 
 Запуск, паспорт run и правила gate — `bi-ml-models/README.md` и `AGENTS.md`.
 
@@ -27,7 +27,7 @@
 > **Staging-деплой перенесён (2026-12-16)** в [kmlebedev/rosstat-infra](https://github.com/kmlebedev/rosstat-infra).
 > Ниже — краткая карта; актуальные команды, секреты и runbook — в новом репозитории. Старые make-цели
 > `deploy-staging*`, `staging-precheck`, `deploy`, `upgrade-staging`, `grafana-provision-*`,
-> `grafana-deploy-staging`, `mcp-user-staging`, `mcp-auth-test` — заглушки с `exit 1`; `deploy/staging/` — архив.
+> `grafana-deploy-staging`, `mcp-user-staging`, `mcp-auth-test` — заглушки с `exit 1`; артефакты `deploy/staging/` удалены (осталась README-заглушка).
 
 Разворачивает четыре компонента на хост `palmshell`: бинарник `clickhouse-import-rosstat`, планировщик `dagu` v2.18.2, MCP-сервер `mcp-clickhouse` 0.7.0 (HTTP, read-only) и MLflow (`127.0.0.1:5000`, SQLite + локальные артефакты). Обычный деплой ClickHouse и Grafana на хосте не трогает; ClickHouse обновляется отдельно через Ansible-плейбук `clickhouse-upgrade.yml` (офлайн-бэкап данных, точные версии пакетов, проверка и автоматический откат).
 
@@ -52,7 +52,7 @@ ansible-playbook -i ansible/inventory.yml ansible/site.yml \
 
 1. создать OAuth-приложение ([oauth.yandex.ru](https://oauth.yandex.ru/)), отметить **оба** scope: `cloud_api:disk.write` — запись версий и `cloud_api:disk.read` — проверка наличия, чтение реестра и скачивание версий;
 2. получить токен по implicit-flow: открыть `https://oauth.yandex.ru/authorize?response_type=token&client_id=<ClientID>` и подтвердить доступ — токен вернётся в адресной строке (`access_token=…`);
-3. положить строку `export ARCHIVE_YANDEX_TOKEN=…` в `~/.config/rosstat/env` (dev) или в `/etc/clickhouse-import-rosstat.env` на staging (образец — `deploy/staging/clickhouse-import-rosstat.env.example`); на staging и включается сам бэкенд (`ARCHIVE_BACKEND=yandex`);
+3. положить строку `export ARCHIVE_YANDEX_TOKEN=…` в `~/.config/rosstat/env` (dev) или в `/etc/clickhouse-import-rosstat.env` на staging (образец — `.env.example (rosstat-infra)`); на staging и включается сам бэкенд (`ARCHIVE_BACKEND=yandex`);
 4. проверка без вывода значений: `make env-check` — строка `OK ARCHIVE_YANDEX_TOKEN задан`.
 
 **Ловушка:** `ARCHIVE_BACKEND` — режимная переменная, и в `~/.config/rosstat/env` её дублировать нельзя (переменные файла экспортируются и перекрывают префикс команды). Бэкенд выбирается аргументом цели — так приёмка идёт на локальном хранилище, не трогая Диск:

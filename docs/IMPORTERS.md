@@ -162,7 +162,7 @@ GOST_MODE=full GOST_FROM=2016-01-01 GOST_TO=2026-10-11 make import STAT=gost_veh
 GOST_MODE=check GOST_FROM=2026-06-01 GOST_TO=2026-06-30 make import STAT=gost_vehicle_safety_certificate
 ```
 
-`GOST_APP_ID` лежит в env-файле хоста: **dev** — `~/.config/rosstat/env`, **staging** — `/etc/clickhouse-import-rosstat.env` (тот же файл, что читает `deploy/staging/dagu.service`; образец — `deploy/staging/clickhouse-import-rosstat.env.example`). Значение — токен `gtn.access.appid` из JS-конфига страницы реестра (`standarts.adminsHeaders`); в репозитории не хранится, без него импортёр падает до сети.
+`GOST_APP_ID` лежит в env-файле хоста: **dev** — `~/.config/rosstat/env`, **staging** — `/etc/clickhouse-import-rosstat.env` (тот же файл, что читает `ansible/roles/dagu (rosstat-infra)`; образец — `.env.example (rosstat-infra)`). Значение — токен `gtn.access.appid` из JS-конфига страницы реестра (`standarts.adminsHeaders`); в репозитории не хранится, без него импортёр падает до сети.
 
 **В env-файле держите только `GOST_APP_ID`.** Файл подключается Makefile через `-include`, а его переменные объявлены с `export`, поэтому значения из файла перекрывают префикс команды: `GOST_MODE=full make import STAT=gost_vehicle_safety_certificate` молча прочитает значение из файла, если `GOST_MODE` там есть. Режимные переменные (`GOST_MODE`/`GOST_FROM`/`GOST_TO`/`GOST_SETTLE_DAYS`) передавайте префиксом команды или в `env` шага DAG — как `GOST_MODE=since` в `dagu/craw.yaml`.
 
