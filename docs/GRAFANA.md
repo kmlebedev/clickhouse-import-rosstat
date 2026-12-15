@@ -72,7 +72,7 @@ grafana/ (Go, grafana-foundation-sdk) --make grafana-build--> dashboard/<uid>.js
   Туннель `ssh -N -L 8001:127.0.0.1:8000 palmshell`, затем
   `make grafana-mcp-check GRAFANA_MCP_URL=http://localhost:8001/mcp`.
   Клиент Kimi (опционально) — `"grafana-staging": {"url": "http://localhost:8001/mcp"}`.
-- Подробности деплоя и отката — `deploy/staging/README.md`, «Grafana MCP на staging».
+- Подробности деплоя и отката — `docs/RUNBOOK.md (rosstat-infra)`, «Grafana MCP на staging».
 
 ### Цикл разработки и деплой
 
@@ -107,7 +107,7 @@ make grafana-deploy-staging             # провижининг датасор�
 curl -u admin:<пароль> -X POST http://localhost:3001/api/admin/provisioning/datasources/reload
 ```
 
-(либо один `systemctl restart grafana-server`). Цель Grafana не перезапускает и сама печатает эту команду; подробности — `deploy/staging/README.md`.
+(либо один `systemctl restart grafana-server`). Цель Grafana не перезапускает и сама печатает эту команду; подробности — `docs/RUNBOOK.md (rosstat-infra)`.
 
 **Датасорс и `readonly`.** `kimi_reader` создаётся с `readonly = 2` (`sql/mcp_kimi_reader.sql`, обновляется `make mcp-user` / `make mcp-user-staging`): запись на постоянные таблицы запрещена и на этом уровне, но плагин `grafana-clickhouse-datasource` 4.14+ при подключении выставляет `max_execution_time`. На `readonly = 1` health датасорса возвращает `failed to create ClickHouse client`, а в логе Grafana — `Cannot modify 'max_execution_time' setting in readonly mode` (проверено на staging 2026-10-31).
 

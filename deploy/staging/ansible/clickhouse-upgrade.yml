@@ -1,8 +1,0 @@
----
-- name: Upgrade ClickHouse on staging
-  hosts: palmshell
-  gather_facts: true
-  serial: 1
-  any_errors_fatal: true
-  roles:
-    - clickhouse_upgrade

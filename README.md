@@ -6,7 +6,7 @@ Go-конвейер импорта российской макроэкономи
 > Ansible-плейбуки `ansible/site.yml` (+ `verify.yml`, `clickhouse-upgrade.yml`, `mlflow-upgrade.yml`, `grafana-dashboards.yml`),
 > runbook — `docs/RUNBOOK.md`, протокол приёмки — `docs/acceptance-2026-12-16.md`. Старые цели `deploy-staging*`,
 > `staging-precheck`, `deploy`, `upgrade-staging`, `grafana-provision-*`, `grafana-deploy-staging`, `mcp-user-staging`,
-> `mcp-auth-test` оставлены заглушками с `exit 1`; `deploy/staging/` — архив.
+> `mcp-auth-test` оставлены заглушками с `exit 1`; артефакты `deploy/staging/` удалены (осталась README-заглушка).
 
 
 Подробная архитектура, схемы таблиц и конвенции — в [ARCHITECTURE.md](ARCHITECTURE.md). План развития — в [docs/ROADMAP_DCF_POLYUS.md](docs/ROADMAP_DCF_POLYUS.md). Реестр всех роадмапов и правила трекера — в [docs/ROADMAP_INDEX.md](docs/ROADMAP_INDEX.md). Правила для AI-ассистентов — в [AGENTS.md](AGENTS.md).
@@ -108,7 +108,7 @@ docs/                документация: спецификации, кон�
 scripts/lib/         транспорт ClickHouse для публикаций (clickhouse.py)
 scripts/             инструменты платформы: harvest, mcp_*, docs_build, xlsx_*, grafana_*, publications/
 # модели, бэктесты, gate и MLflow-клиент — в kmlebedev/bi-ml-models
-deploy/staging/      архив артефактов старого staging-деплоя (перенесён в rosstat-infra)
+deploy/staging/      README-заглушка: артефакты деплоя перенесены в rosstat-infra
 ```
 
 Полное дерево с описанием пакетов — [ARCHITECTURE.md](ARCHITECTURE.md) §2.
@@ -152,7 +152,7 @@ deploy/staging/      архив артефактов старого staging-де
 
 MLflow — control plane ML-экспериментов; **канонический backend — staging** на `ps-palmshell` (ssh-алиас `palmshell`): systemd `mlflow.service`, SQLite `sqlite:////var/lib/mlflow/mlflow.db`, артефакты `/var/lib/mlflow/artifacts`, API `0.0.0.0:5000`. Доступ — `MLFLOW_TRACKING_URI=http://192.168.3.9:5000`; fallback — SSH-туннель `ssh -N -L 15001:127.0.0.1:5000 palmshell` → `http://127.0.0.1:15001`. Локальный `build/mlflow` — только dev/офлайн-тесты и изолированные прогоны: он не канонический, не evidence и не называется staging/production.
 
-Клиентские команды — `make mlflow-up/down/status`, `make mlflow-export`, `make mlflow-backfill`, `make mlflow-register/promote/models`, `make ml-gate`, `make ml-live-check` — живут в [`kmlebedev/bi-ml-models`](https://github.com/kmlebedev/bi-ml-models). Здесь остаются архив staging-юнита `deploy/staging/mlflow.service` и пин `MLFLOW_VERSION`; staging-деплой и upgrade MLflow — в rosstat-infra (`ansible/site.yml`, `ansible/mlflow-upgrade.yml`).
+Клиентские команды — `make mlflow-up/down/status`, `make mlflow-export`, `make mlflow-backfill`, `make mlflow-register/promote/models`, `make ml-gate`, `make ml-live-check` — живут в [`kmlebedev/bi-ml-models`](https://github.com/kmlebedev/bi-ml-models). Здесь остаются архив staging-юнита `ansible/roles/mlflow (rosstat-infra)` и пин `MLFLOW_VERSION`; staging-деплой и upgrade MLflow — в rosstat-infra (`ansible/site.yml`, `ansible/mlflow-upgrade.yml`).
 
 ClickHouse — аналитическая реплика MLflow: run'ы экспортируются в `ml_runs`/`ml_predictions`, схема не меняется. Gate читает `v_ml_error_by_fold`, а не MLflow API. Устройство — [ARCHITECTURE.md](ARCHITECTURE.md) §6.8; операции — [docs/OPERATIONS.md](docs/OPERATIONS.md), бэкап и upgrade — [RUNBOOK rosstat-infra](https://github.com/kmlebedev/rosstat-infra/blob/main/docs/RUNBOOK.md).
 

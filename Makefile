@@ -54,7 +54,7 @@ GRAFANA_TEST_URL ?= http://localhost:3000
 GRAFANA_ORG_ID   ?= 1
 GRAFANA_TOKEN    ?= $(GRAFANA_TEST_TOKEN)
 
-# Staging-стенд Grafana (make grafana-deploy-staging): доступ только через ssh-туннель на :3001 —
+# Staging-стенд Grafana (ansible/grafana-dashboards.yml в rosstat-infra): доступ только через ssh-туннель на :3001 —
 # порт 3001, чтобы не конфликтовать с локальным стендом на :3000; туннель поднимает владелец руками
 # (конвенция та же, что у make mcp-check).
 GRAFANA_STAGING_URL ?= http://localhost:3001
@@ -89,11 +89,11 @@ MCP_CHECK_PORT ?= $(CH_HTTP_PORT)
 # в kmlebedev/bi-ml-models; здесь остаётся только staging-юнит.
 MLFLOW_VERSION ?= 3.17.1
 
-# Деплой на staging (см. deploy/staging/README.md). Хост задаётся без правок Makefile.
+# Деплой на staging (см. docs/RUNBOOK.md (rosstat-infra)). Хост задаётся без правок Makefile.
 STAGING_HOST     ?= palmshell
 STAGING_BIN_DIR  ?= /root/.local/bin
 STAGING_ENV_FILE ?= /etc/clickhouse-import-rosstat.env
-# Публичный MCP (HTTPS прямо в mcp-clickhouse, см. deploy/staging/mcp_clickhouse_tls.py).
+# Публичный MCP (HTTPS прямо в mcp-clickhouse, см. ansible/roles/mcp_clickhouse/files/mcp_clickhouse_tls.py (rosstat-infra)).
 STAGING_MCP_LIB_DIR ?= /usr/local/lib/clickhouse-import-rosstat
 MCP_PUBLIC_HOST  ?= mcp.selfinvesting.ru
 MCP_PUBLIC_PORT  ?= 8443
@@ -101,11 +101,9 @@ MCP_PUBLIC_URL   := https://$(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT)
 MCP_CERT_EMAIL   ?=
 # smoke на хосте: публичное имя → loopback, чтобы проверять сертификат и имя без выхода наружу
 MCP_SMOKE_CURL   := --resolve $(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT):127.0.0.1
-STAGING_DAGU_BASE ?= deploy/staging/dagu-base.yaml
 DAGU_VERSION     ?= v2.18.2
-# Ansible-обновление ClickHouse на staging (см. deploy/staging/ansible/README.md).
+# Ansible-обновление ClickHouse на staging (см. ansible/README.md (rosstat-infra)).
 ANSIBLE_PLAYBOOK ?= ansible-playbook
-CLICKHOUSE_UPGRADE_PLAYBOOK := deploy/staging/ansible/clickhouse-upgrade.yml
 ANSIBLE_ARGS ?=
 
 # Docs-портал GitHub Pages: версия mkdocs-material общая с .github/workflows/pages.yml.
@@ -223,7 +221,7 @@ env-check:
 	done
 	@if [ -n "$$ARCHIVE_YANDEX_TOKEN" ]; then echo "OK   ARCHIVE_YANDEX_TOKEN задан"; else echo "НЕТ  ARCHIVE_YANDEX_TOKEN не задан (нужен при ARCHIVE_BACKEND=yandex)"; fi
 	@if [ -n "$$GRAFANA_TEST_TOKEN" ]; then echo "OK   GRAFANA_TEST_TOKEN задан"; else echo "НЕТ  GRAFANA_TEST_TOKEN не задан (нужен для make grafana-deploy-test: сервис-аккаунт Editor на $(GRAFANA_TEST_URL))"; fi
-	@if [ -n "$$GRAFANA_STAGING_TOKEN" ]; then echo "OK   GRAFANA_STAGING_TOKEN задан"; else echo "НЕТ  GRAFANA_STAGING_TOKEN не задан (нужен для make grafana-deploy-staging: сервис-аккаунт Editor на staging, доступ через туннель $(GRAFANA_STAGING_URL))"; fi
+	@if [ -n "$$GRAFANA_STAGING_TOKEN" ]; then echo "OK   GRAFANA_STAGING_TOKEN задан"; else echo "НЕТ  GRAFANA_STAGING_TOKEN не задан (нужен для ansible/grafana-dashboards.yml в rosstat-infra: сервис-аккаунт Editor на staging, доступ через туннель $(GRAFANA_STAGING_URL))"; fi
 	@if [ -n "$$GRAFANA_MCP_TOKEN" ]; then echo "OK   GRAFANA_MCP_TOKEN задан"; else echo "НЕТ  GRAFANA_MCP_TOKEN не задан (нужен для make grafana-mcp-check: Admin-токен; локально обычно GRAFANA_TEST_TOKEN, на staging — mcp-grafana-admin)"; fi
 
 # Локальный прогон одного импортёра или группы: make import STAT=bea / STAT=key_rate_sources
@@ -447,7 +445,7 @@ deploy-staging-dagu-base:
 	@exit 1
 
 # dagu: скачать релизный tarball, подменить бинарник, поставить юнит. Идемпотентно по версии.
-# Старый бинарник сохраняется в .bak — им пользуется откат (см. deploy/staging/README.md).
+# Старый бинарник сохраняется в .bak — им пользуется откат (см. docs/RUNBOOK.md (rosstat-infra)).
 deploy-staging-dagu:
 	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
 	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
@@ -493,7 +491,7 @@ deploy-staging-data:
 	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
 	@exit 1
 
-# Алиас: единственный стенд проекта — staging (см. deploy/staging/README.md).
+# Алиас: единственный стенд проекта — staging (см. docs/RUNBOOK.md (rosstat-infra)).
 deploy:
 	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
 	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
@@ -549,11 +547,11 @@ deploy-staging-notify-test:
 #
 # ⚠️ MLflow: этот таргет только копирует юнит и перезапускает сервис. Обновление
 # ВЕРСИИ MLflow обязано идти документированной последовательностью
-# stop → `mlflow db upgrade` → start (deploy/staging/README.md, «MLflow на staging»):
+# stop → `mlflow db upgrade` → start (docs/RUNBOOK.md (rosstat-infra), «MLflow на staging»):
 # новая версия на непромигрированной SQLite не поднимется, а `db upgrade` под живым
 # сервером трогает БД, которой владеет процесс (SQLite — один писатель).
 # Обновление ClickHouse на staging через Ansible: офлайн-бэкап данных, точные версии пакетов,
-# автоматический откат при ошибке (подробности — deploy/staging/ansible/README.md).
+# автоматический откат при ошибке (подробности — ansible/README.md (rosstat-infra)).
 deploy-staging-clickhouse:
 	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
 	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
@@ -750,7 +748,6 @@ grafana-test-token:
 # у дашбордов). Поэтому новый/изменённый файл датасорса сам по себе не активируется: нужен admin-reload
 # (POST /api/admin/provisioning/datasources/reload) или перезапуск Grafana — руками владельца; наша цель
 # Grafana не рестартует. Цель вызывается из grafana-deploy-staging, но запускается и отдельно.
-GRAFANA_DATASOURCE_TMPL   ?= deploy/staging/grafana-datasource.yaml
 GRAFANA_DATASOURCE_REMOTE ?= /etc/grafana/provisioning/datasources/clickhouse.yaml
 GRAFANA_DATASOURCE_TMP    ?= /tmp/grafana-datasource.staging.yaml
 grafana-provision-staging:
