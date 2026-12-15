@@ -18,35 +18,34 @@
 - Запись паспорта и fold-предсказаний делает модель в `bi-ml-models` (`ML_LOG=1`); при недоступном ClickHouse — локальный fallback `build/ml-runs/<run_id>/` на стороне модели.
 - `forecast_log` пишется только через ingest (`POST /v1/key_rate_forecast`, `tools/forecast_log.py` в `bi-ml-models`); факт резолвит `forecast_resolve` (`dagu/forecast.yaml`), live-точность — `v_ml_live_accuracy` (создаётся `make import STAT=key_rate_views`).
 - Gate, shadow/canary, промоушен и `ml-live-check` — команды `bi-ml-models`; Grafana-алерты `ml-live-degradation`/`ml-live-freshness` остаются здесь (`grafana/provisioning/alerting/ml-live.yaml`).
-- MLflow: канонический backend — staging (`deploy/staging/mlflow.service`, `make deploy-staging-mlflow`); клиентские команды и локальный dev-сервер — в `bi-ml-models`.
+- MLflow: канонический backend — staging (юнит в архиве `deploy/staging/mlflow.service`; деплой — `ansible/site.yml`, upgrade — `ansible/mlflow-upgrade.yml` в rosstat-infra); клиентские команды и локальный dev-сервер — в `bi-ml-models`.
 
 Запуск, паспорт run и правила gate — `bi-ml-models/README.md` и `AGENTS.md`.
 
 ## Деплой на staging
 
+> **Staging-деплой перенесён (2026-12-16)** в [kmlebedev/rosstat-infra](https://github.com/kmlebedev/rosstat-infra).
+> Ниже — краткая карта; актуальные команды, секреты и runbook — в новом репозитории. Старые make-цели
+> `deploy-staging*`, `staging-precheck`, `deploy`, `upgrade-staging`, `grafana-provision-*`,
+> `grafana-deploy-staging`, `mcp-user-staging`, `mcp-auth-test` — заглушки с `exit 1`; `deploy/staging/` — архив.
+
+Разворачивает четыре компонента на хост `palmshell`: бинарник `clickhouse-import-rosstat`, планировщик `dagu` v2.18.2, MCP-сервер `mcp-clickhouse` 0.7.0 (HTTP, read-only) и MLflow (`127.0.0.1:5000`, SQLite + локальные артефакты). Обычный деплой ClickHouse и Grafana на хосте не трогает; ClickHouse обновляется отдельно через Ansible-плейбук `clickhouse-upgrade.yml` (офлайн-бэкап данных, точные версии пакетов, проверка и автоматический откат).
+
 Разворачивает четыре компонента на хост `palmshell`: бинарник `clickhouse-import-rosstat`, планировщик `dagu` v2.18.2, MCP-сервер `mcp-clickhouse` 0.7.0 (HTTP, read-only) и MLflow (`127.0.0.1:5000`, SQLite + локальные артефакты). Обычный деплой ClickHouse и Grafana на хосте не трогает; ClickHouse обновляется отдельно через Ansible-цель `make deploy-staging-clickhouse` (`deploy/staging/ansible/README.md`): офлайн-бэкап данных, точные версии пакетов, проверка и автоматический откат. Артефакты — `deploy/staging/`, порядок и отладка — `deploy/staging/README.md`.
 
+
+Актуальные команды (из клона `rosstat-infra`, см. `ansible/README.md` и `docs/RUNBOOK.md`):
+
 ```bash
-# 1. Файл секретов на хосте (один раз; значения задаёт владелец). Токен: openssl rand -hex 32
-ssh palmshell 'install -m 600 /dev/null /etc/clickhouse-import-rosstat.env'
-#    вписать по образцу deploy/staging/clickhouse-import-rosstat.env.example
-
-# 2. Развернуть и создать пользователя MCP
-make deploy-staging
-CH_SETUP_PASSWORD=<пароль default> make mcp-user-staging
-
-# 3. Проверить end-to-end через туннель
-ssh -N -L 8123:127.0.0.1:8123 palmshell &
-CLICKHOUSE_PASSWORD=<пароль kimi_reader> make mcp-check MCP_CHECK_HOST=127.0.0.1 MCP_CHECK_PORT=8123
+set -a; . "$HOME/.config/rosstat/env"; set +a
+ansible-playbook -i ansible/inventory.yml ansible/site.yml \
+  -e rosstat_src=/absolute/path/to/clickhouse-import-rosstat \
+  -e dagu_confirm_new_dags=true
+# preflight/smoke: ansible/verify.yml; ClickHouse: ansible/clickhouse-upgrade.yml;
+# MLflow: ansible/mlflow-upgrade.yml; дашборды: ansible/grafana-dashboards.yml
 ```
 
-Переменные: `STAGING_HOST` (по умолчанию `palmshell`), `MCP_VERSION`, `DAGU_VERSION`. `deploy-staging` **падает**, если файла секретов нет, и никогда его не создаёт.
-
-**Внимание:** после `make deploy-staging` `dagu` включается и **начинает выполнять DAG-и по расписанию** — это реальные запросы к внешним источникам. Порядок внутри цели защищает от запуска DAG-ов на неисправном бинарнике: сначала проверяются бинарь и DAG-файлы, потом сервисы включаются, потом идёт smoke.
-
-Цель также удаляет из `/root/dagu/` DAG-файлы, снятые с репозитория: `scp` копирует, но не удаляет, а оставшийся файл продолжал бы выполняться по своему расписанию параллельно новой цепочке. Список удаляемых файлов — в Makefile, его пополняют при каждом удалении DAG из `dagu/`. Одноразовый шаг после деплоя — миграция таблицы домохозяйств (сверка `cbr_households_b_mes` со старой `households_b_mes` и удаление старой только при совпадении): см. `deploy/staging/README.md`, раздел «После деплоя».
-
-Сервисы слушают только `127.0.0.1` (`dagu` :8080, MCP :8000): наружу ничего не публикуется, TLS/Caddy и публичный MCP-эндпоинт — следующая фаза.
+Секреты — в `/etc/clickhouse-import-rosstat.env` на хосте (права `600`, вне git). `site.yml` включает dagu и запускает DAG-и по расписанию (реальные запросы к внешним источникам), а `clickhouse_reader` создаёт/проверяет `kimi_reader` до старта MCP. Протокол приёмки 7.3: [docs/acceptance-2026-12-16.md](https://github.com/kmlebedev/rosstat-infra/blob/main/docs/acceptance-2026-12-16.md).
 
 ## Винтажный архив
 

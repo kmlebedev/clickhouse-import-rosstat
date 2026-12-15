@@ -48,7 +48,7 @@
 Над репозиторием одновременно работают несколько сессий; общие — GoLand, ClickHouse, Grafana и staging.
 
 1. **Одна сессия — одно рабочее дерево — одна ветка — один пункт.** В корне репозитория вторая сессия не запускается.
-2. **Общие ресурсы не гасятся и не деплоятся без явной просьбы владельца:** `make ch-down`, `make grafana-down`, `make deploy-staging*`.
+2. **Общие ресурсы не гасятся и не деплоятся без явной просьбы владельца:** `make ch-down`, `make grafana-down`. Staging-деплой перенесён в [rosstat-infra](https://github.com/kmlebedev/rosstat-infra) (Ansible); старые цели `deploy-staging*` — заглушки с `exit 1`.
 3. **Один писатель на артефакт:** `ARCHITECTURE.md`, `sql/*`, `dashboard/*.json`, `docs/archive/registry.jsonl`, `.superpowers/sdd/<тема>/`.
 4. Полный регламент (worktrees, локи, pre-commit) — пункт `infra/5.3`; до его мержа действуют эти минимальные правила.
 
