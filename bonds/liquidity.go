@@ -88,6 +88,25 @@ FROM (
 )
 WHERE toDate(level_time, 'Europe/Moscow') = toDate(last_time, 'Europe/Moscow')
 GROUP BY sec_code, board`
+
+	// transaq_orderbook_snapshots — агрегированные по источникам снимки L2-книги
+	// (transaq-clickhouse-exporter PR #23): bid_px по убыванию, ask_px по
+	// возрастанию, полный снимок после каждого реконнекта. Берём последний
+	// снимок бумаги за 7 дней; дубли ReplacingMergeTree побайтно равны, поэтому
+	// argMax без FINAL. Пустой/односторонний снимок даёт bid или ask = 0 → NULL.
+	readLiquiditySnapshotsQuery = `SELECT sec_code, board,
+       if(length(bids) > 0, bids[1], 0) AS bid,
+       if(length(asks) > 0, asks[1], 0) AS ask,
+       quote_time
+FROM (
+    SELECT sec_code, board,
+           argMax(bid_px, (observed_at, source_seq)) AS bids,
+           argMax(ask_px, (observed_at, source_seq)) AS asks,
+           toDateTime(max(observed_at), 'Europe/Moscow') AS quote_time
+    FROM transaq_orderbook_snapshots
+    WHERE board IN ('TQCB', 'TQOB') AND observed_at >= now() - INTERVAL 7 DAY
+    GROUP BY sec_code, board
+)`
 )
 
 type bondLiquidity struct{}
@@ -337,19 +356,41 @@ func readLiquidityTrades(ctx context.Context, conn driver.Conn) (map[string]liqu
 	return result, nil
 }
 
+// readLiquidityQuotes берёт bid/ask из снимков L2-стакана, а legacy
+// transaq_quotes — только для бумаг без снимка. Снимок авторитетен целиком,
+// даже пустой: legacy-уровни не подмешиваются, иначе вернулись бы фантомные
+// уровни, пережившие реконнект.
 func readLiquidityQuotes(ctx context.Context, conn driver.Conn) (map[string]liquidityQuote, error) {
+	snapshots, err := readLiquidityQuoteSource(ctx, conn, "transaq_orderbook_snapshots", readLiquiditySnapshotsQuery)
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := readLiquidityQuoteSource(ctx, conn, "transaq_quotes", readLiquidityQuotesQuery)
+	if err != nil {
+		return nil, err
+	}
+	merged, fromLegacy := mergeLiquidityQuotes(snapshots, legacy)
+	log.Infof("%s: котировки — снимки стакана=%d, legacy transaq_quotes=%d (без снимка)",
+		bondLiquidityTable, len(snapshots), fromLegacy)
+	return merged, nil
+}
+
+// readLiquidityQuoteSource читает (sec_code, board, bid, ask, quote_time) из
+// одного источника котировок; отсутствующая таблица — warning и пустой
+// источник, ошибка чтения существующей — ошибка импорта.
+func readLiquidityQuoteSource(ctx context.Context, conn driver.Conn, table, query string) (map[string]liquidityQuote, error) {
 	result := make(map[string]liquidityQuote)
-	exists, err := transaqTableExists(ctx, conn, "transaq_quotes")
+	exists, err := transaqTableExists(ctx, conn, table)
 	if err != nil {
 		return nil, err
 	}
 	if !exists {
-		log.Warnf("%s: transaq_quotes нет — bid/ask=NULL", bondLiquidityTable)
+		log.Warnf("%s: %s нет — котировки из него не берутся", bondLiquidityTable, table)
 		return result, nil
 	}
-	rows, err := conn.Query(ctx, readLiquidityQuotesQuery)
+	rows, err := conn.Query(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read transaq_quotes: %w", bondLiquidityTable, err)
+		return nil, fmt.Errorf("%s: read %s: %w", bondLiquidityTable, table, err)
 	}
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
@@ -357,25 +398,47 @@ func readLiquidityQuotes(ctx context.Context, conn driver.Conn) (map[string]liqu
 		var bid, ask float64
 		var quoteTime time.Time
 		if err = rows.Scan(&seccode, &board, &bid, &ask, &quoteTime); err != nil {
-			return nil, fmt.Errorf("%s: scan transaq_quotes: %w", bondLiquidityTable, err)
+			return nil, fmt.Errorf("%s: scan %s: %w", bondLiquidityTable, table, err)
 		}
 		code := cleanFixedString(seccode)
 		if code == "" {
 			continue
 		}
-		quote := liquidityQuote{Time: quoteTime}
-		if bid > 0 {
-			quote.Bid = &bid
-		}
-		if ask > 0 {
-			quote.Ask = &ask
-		}
-		result[code+"|"+board] = quote
+		result[code+"|"+board] = newLiquidityQuote(bid, ask, quoteTime)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("%s: transaq_quotes rows: %w", bondLiquidityTable, err)
+		return nil, fmt.Errorf("%s: %s rows: %w", bondLiquidityTable, table, err)
 	}
 	return result, nil
+}
+
+func newLiquidityQuote(bid, ask float64, quoteTime time.Time) liquidityQuote {
+	quote := liquidityQuote{Time: quoteTime}
+	if bid > 0 {
+		quote.Bid = &bid
+	}
+	if ask > 0 {
+		quote.Ask = &ask
+	}
+	return quote
+}
+
+// mergeLiquidityQuotes отдаёт снимок, если он есть, иначе legacy-котировку;
+// второе значение — сколько бумаг взято из legacy.
+func mergeLiquidityQuotes(snapshots, legacy map[string]liquidityQuote) (map[string]liquidityQuote, int) {
+	merged := make(map[string]liquidityQuote, len(snapshots)+len(legacy))
+	for key, quote := range snapshots {
+		merged[key] = quote
+	}
+	fromLegacy := 0
+	for key, quote := range legacy {
+		if _, ok := snapshots[key]; ok {
+			continue
+		}
+		merged[key] = quote
+		fromLegacy++
+	}
+	return merged, fromLegacy
 }
 
 func buildLiquidityRows(settle, updatedAt time.Time, universe map[string]liquidityMeta,

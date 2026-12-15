@@ -104,7 +104,8 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 }
 
 const bondLiquidityOrigin = "bonds/bond_liquidity: transaq_securities (вселенная, lotsize, currency) + " +
-	"transaq_securities_info (facevalue) + transaq_trades (сделки 90 дней) + transaq_quotes (стакан 1 день)"
+	"transaq_securities_info (facevalue) + transaq_trades (сделки 90 дней) + " +
+	"transaq_orderbook_snapshots (последний снимок L2 за 7 дней; без снимка — transaq_quotes)"
 
 func bondLiquiditySeriesEntry(series, title, unit, description string) util.SeriesMeta {
 	return util.SeriesMeta{
@@ -121,11 +122,11 @@ func bondLiquiditySeriesEntry(series, title, unit, description string) util.Seri
 func bondLiquiditySeriesMeta() []util.SeriesMeta {
 	return []util.SeriesMeta{
 		bondLiquiditySeriesEntry("bid", "Лучший bid облигации", "% номинала",
-			"Лучший bid из последнего состояния уровней стакана Transaq за сутки. NULL — "+
-				"котировки нет; 0 не подставляется."),
+			"Лучший bid из последнего снимка L2-стакана Transaq (transaq_orderbook_snapshots) за 7 дней; "+
+				"без снимка — из последнего состояния уровней transaq_quotes. NULL — котировки нет; 0 не подставляется."),
 		bondLiquiditySeriesEntry("ask", "Лучший ask облигации", "% номинала",
-			"Лучший ask из последнего состояния уровней стакана Transaq за сутки. NULL — "+
-				"котировки нет."),
+			"Лучший ask из последнего снимка L2-стакана Transaq (transaq_orderbook_snapshots) за 7 дней; "+
+				"без снимка — из последнего состояния уровней transaq_quotes. NULL — котировки нет."),
 		bondLiquiditySeriesEntry("mid", "Середина bid/ask облигации", "% номинала",
 			"(bid+ask)/2; NULL — нет двусторонней котировки."),
 		bondLiquiditySeriesEntry("spread_bp", "Спред bid/ask облигации", "б.п.",
