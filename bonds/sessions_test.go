@@ -632,3 +632,101 @@ func bondTestAssign(dest, value any) error {
 	}
 	return nil
 }
+
+func TestBondSessionCalendarShortenedDayPITYVersion(t *testing.T) {
+	shortenedDay := date(2026, time.December, 15)
+	normalStart := time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC)
+	normalEnd := time.Date(2026, 12, 15, 15, 50, 0, 0, time.UTC)
+	shortEnd := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	normal := sessionCalendarRow{
+		Date: shortenedDay, Board: boardTQCB, Regime: sessionRegimeMain,
+		StartAt: normalStart, EndAt: normalEnd,
+		ObservedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), EffectiveFrom: date(2026, time.November, 1),
+		Source: "https://fs.moex.com/files/normal", SourceHash: strings.Repeat("n", 64),
+	}
+	shortened := sessionCalendarRow{
+		Date: shortenedDay, Board: boardTQCB, Regime: sessionRegimeMain,
+		StartAt: normalStart, EndAt: shortEnd,
+		ObservedAt: time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), EffectiveFrom: date(2026, time.December, 15),
+		Source: "https://fs.moex.com/files/short", SourceHash: strings.Repeat("s", 64),
+	}
+	rows := []sessionCalendarRow{normal, shortened}
+	beforeObservation := time.Date(2026, 12, 14, 23, 59, 0, 0, time.UTC)
+	afterObservation := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+
+	// Strict PIT version: before the shortened version observation the earlier
+	// version applies; after it the shortened interval applies exactly.
+	before := selectSessionDay(rows, boardTQCB, shortenedDay, beforeObservation)
+	if !before.HasMain || !before.MainEnd.Equal(normalEnd) || before.VersionSourceHash != normal.SourceHash {
+		t.Fatalf("before shortened version observation must use earlier version: %+v", before)
+	}
+	sel := selectSessionDay(rows, boardTQCB, shortenedDay, afterObservation)
+	if !sel.HasMain || !sel.MainStart.Equal(normalStart) || !sel.MainEnd.Equal(shortEnd) ||
+		sel.MainEnd.Equal(normalEnd) || sel.VersionSourceHash != shortened.SourceHash {
+		t.Fatalf("shortened main interval must follow exact version (no normal-hours substitution): %+v", sel)
+	}
+
+	// The shortened day is accepted as a confirmed main day strictly by its
+	// version and keeps the formation window at 20 days.
+	var calendar []sessionCalendarRow
+	for d := 1; d <= 20; d++ {
+		day := date(2026, time.December, d)
+		if day.Equal(shortenedDay) {
+			calendar = append(calendar, normal, shortened)
+			continue
+		}
+		calendar = append(calendar, sessionCalendarRow{
+			Date: day, Board: boardTQCB, Regime: sessionRegimeMain,
+			StartAt:    time.Date(2026, 12, d, 7, 0, 0, 0, time.UTC),
+			EndAt:      time.Date(2026, 12, d, 15, 50, 0, 0, time.UTC),
+			ObservedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), EffectiveFrom: date(2026, time.November, 1),
+			Source: "https://fs.moex.com/files/normal", SourceHash: strings.Repeat("n", 64),
+		})
+	}
+	cutoff := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	days, ok := formationWindowDays(calendar, boardTQCB, date(2027, time.January, 1), cutoff)
+	if !ok || len(days) != formationWindowTradingDays {
+		t.Fatalf("shortened main day must count in formation window: len=%d ok=%v", len(days), ok)
+	}
+	found := false
+	for _, day := range days {
+		if day.Equal(shortenedDay) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("shortened day missing from formation window: %v", days)
+	}
+	daySel := selectSessionDay(calendar, boardTQCB, shortenedDay, cutoff)
+	if !daySel.HasMain || !daySel.MainEnd.Equal(shortEnd) {
+		t.Fatalf("formation selection must use shortened interval: %+v", daySel)
+	}
+
+	// Minute view and export queries exclude observations outside the exact
+	// main interval (e.g. a 14:00 trade on a 12:00 shortened day).
+	minuteSQL := buildBondOrderbookMinuteSelect("")
+	for _, want := range []string{
+		"s.observed_at >= c.start_at",
+		"s.observed_at < c.end_at",
+		"e.observed_at >= c.start_at",
+		"e.observed_at < c.end_at",
+	} {
+		if !strings.Contains(minuteSQL, want) {
+			t.Fatalf("minute view must bound observations by exact version interval, missing %q", want)
+		}
+	}
+	var tradesSQL string
+	for _, q := range researchExportQueries(cutoff, rulesetBondThinV1) {
+		if q.Name == "transaq_trades_regular" {
+			tradesSQL = q.SQL
+		}
+	}
+	for _, want := range []string{
+		"toDateTime64(t.time, 3, 'UTC') >= c.start_at",
+		"toDateTime64(t.time, 3, 'UTC') < c.end_at",
+	} {
+		if !strings.Contains(tradesSQL, want) {
+			t.Fatalf("trades export must exclude times outside shortened main interval, missing %q", want)
+		}
+	}
+}

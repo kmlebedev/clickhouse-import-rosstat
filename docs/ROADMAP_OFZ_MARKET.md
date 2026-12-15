@@ -373,11 +373,11 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Issue | [#43](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/43) (внешний research-пункт) |
 | Статус | 🔶 In Review — Task 4: PIT sessions/instruments/FX, `bond_research_universe`, витрины и deterministic export; живая приёмка/применение views в общем ClickHouse не выполнялись |
 | Роль | `role:go` |
-| Спека / план | [spec](superpowers/specs/2026-12-15-bond-dislocations-design.md), [plan](superpowers/plans/2026-12-15-bond-dislocations.md) |
+| Спека / план | [spec](https://github.com/kmlebedev/treasury-autopilot/blob/main/docs/specs/2026-12-15-bond-dislocations-design.md), [plan](https://github.com/kmlebedev/treasury-autopilot/blob/main/docs/plans/2026-12-15-bond-dislocations.md) (репозиторий `treasury-autopilot`) |
 
 **Цель.** Versioned PIT-режимы и справочники (`bond_session_calendar`, `bond_instrument_daily`, prospective `bond_fx_snapshot`), месячный ex-ante-юниверс `bond-thin-v1` по TQCB/TQOB/TQOY (nearest-rank p60/p50, 20 основных дней formation, >=10 валидных дней и >=10 полных кандидатов на доску, `warmup`/`insufficient_candidates` без fallback) и публичные витрины `v_transaq_orderbook_main`, `v_bond_orderbook_minute`, `v_bond_research_universe`; сырые L2 остаются закрытыми, TQCB/TQOB/TQOY раздельны, `v_bond_liquidity` сохраняет прежний смысл TQCB/TQOB.
 
-**Критерий приёмки.** RED→GREEN тесты точных квантилей/медиан, 20/10 дней, PIT cutoff, FX `published_at`, NULL vs 0, отсутствия look-ahead/режимной контаминации, единиц raw L2, детерминированного CSV+SHA-256+manifest с явным cutoff, грантов и `mcp-check`; `make all`, `make docs-check`, `dagu validate dagu/bonds.yaml`; живой read-only MCP-check после применения views — владельцем.
+**Критерий приёмки.** RED→GREEN тесты точных квантилей/медиан, 20/10 дней, PIT cutoff, FX `published_at`, NULL vs 0, отсутствия look-ahead/режимной контаминации, единиц raw L2, детерминированного CSV+SHA-256+manifest с явным cutoff, грантов и `mcp-check`; `make all`, `make docs-check` (шаги `dagu/bonds.yaml` проверяются тестом `TestDaguStepMatchesImporterName`; ручной `dagu validate` — при наличии CLI); живой read-only MCP-check после применения views — владельцем.
 
 **Не делать.** Не использовать `cbr_currency_usd` для PIT, не делать synthetic backfill, не хардкодить часы в Go, не использовать approximate quantiles, не нормализовать raw L2 в RUB/лоты, не выдавать `kimi_reader` сырые таблицы, не формировать когорту до 20 дней formation.
 

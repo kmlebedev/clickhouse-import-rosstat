@@ -45,6 +45,7 @@ const (
 	exclusionInsufficientDays       = "excluded_insufficient_days"
 	exclusionMissingFX              = "excluded_missing_fx"
 	exclusionMissingSpread          = "excluded_missing_spread"
+	exclusionInstrumentScale        = "excluded_instrument_scale"
 	exclusionLiquidityGate          = "excluded_liquidity_gate"
 	exclusionThinBookGate           = "excluded_thin_book_gate"
 	exclusionInsufficientCandidates = "insufficient_candidates"
@@ -311,9 +312,21 @@ func latestUniverseCandidates(instruments []bondInstrumentDailyRow, board string
 	return out
 }
 
+// instrumentScaleConsistent enforces spec 5.2: when both PIT minstep and
+// decimals are present, minstep is exactly one unit of the last decimal digit
+// (minstep * 10^decimals == 1) within a small float tolerance. Missing values
+// stay governed by the existing completeness rules.
+func instrumentScaleConsistent(minstep *float64, decimals *uint8) bool {
+	if minstep == nil || decimals == nil {
+		return true
+	}
+	return math.Abs(*minstep*math.Pow10(int(*decimals))-1) <= 1e-6
+}
+
 func computeCandidateMetrics(row *bondResearchUniverseRow, input UniverseInput, board string, cand bondInstrumentDailyRow,
 	days []time.Time, dayIndex map[string]UniverseDayData) {
 	missingFX := false
+	scaleInvalid := false
 	var fxLast *bondFXSnapshotRow
 	var turnovers, trades, spreads []float64
 	for _, day := range days {
@@ -328,6 +341,10 @@ func computeCandidateMetrics(row *bondResearchUniverseRow, input UniverseInput, 
 		}
 		inst, ok := selectInstrumentVersion(input.Instruments, board, cand.SecCode, day, dayLimit)
 		if !ok || inst.Lotsize == nil || inst.Facevalue == nil || *inst.Lotsize == 0 || *inst.Facevalue <= 0 {
+			continue
+		}
+		if !instrumentScaleConsistent(inst.Minstep, inst.Decimals) {
+			scaleInvalid = true
 			continue
 		}
 		key := board + "|" + cand.SecCode + "|" + dateOnly(day).Format(dateLayout)
@@ -367,6 +384,10 @@ func computeCandidateMetrics(row *bondResearchUniverseRow, input UniverseInput, 
 				spreads = append(spreads, med)
 			}
 		}
+	}
+	if scaleInvalid {
+		row.ExclusionReason = exclusionInstrumentScale
+		return
 	}
 	if row.ValidDays == 0 {
 		row.ExclusionReason = exclusionInsufficientDays
@@ -663,10 +684,10 @@ func (s *bondResearchUniverse) Import(ctx context.Context, conn driver.Conn) (co
 				bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash, result.InputHash)
 		} else {
 			if existingHash != result.InputHash {
-				return 0, fmt.Errorf("%s: cohort %s/%s already formed with input_hash=%s, refusing different input_hash=%s (immutable membership)",
+				return 0, fmt.Errorf("%s: cohort %s/%s is already finalized (formed or insufficient_candidates) with input_hash=%s, refusing different input_hash=%s (immutable membership)",
 					bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash, result.InputHash)
 			}
-			log.Infof("%s: cohort %s/%s already formed (input_hash=%s) — no-op, created_at preserved",
+			log.Infof("%s: cohort %s/%s is already finalized (formed or insufficient_candidates, input_hash=%s) — no-op, created_at preserved",
 				bondResearchUniverseTable, ruleset, monthDate.Format("2006-01"), existingHash)
 			return 0, s.publish(ctx, conn)
 		}
@@ -1004,11 +1025,11 @@ func clickHouseDateLiteral(t time.Time) string {
 
 func bondResearchSeriesMeta() []util.SeriesMeta {
 	const universeOrigin = "bonds/research_universe.go bond_research_universe: bond-thin-v1 formation over PIT calendar/instruments/FX and main-session trades/snapshots"
-	const minuteOrigin = "bonds/views.go v_bond_orderbook_minute: transaq_orderbook_snapshots + transaq_orderbook_events + bond_session_calendar"
+	const minuteOrigin = "bonds/research_universe.go v_bond_orderbook_minute: transaq_orderbook_snapshots + transaq_orderbook_events + bond_session_calendar"
 	const fxOrigin = "CBR XML_daily prospective snapshot (published_at = first observed_at)"
 	return []util.SeriesMeta{
 		{Source: bondResearchUniverseTable, Series: "turnover_rub", Title: "Медианный дневной оборот RUB", Unit: "руб.", Frequency: "M", Origin: universeOrigin,
-			Description: "Медиана дневного оборота в RUB за formation window (20 основных полнолотовых дней); NULL — недостаточно валидных дней, missing FX/spread. Порог — p60 отдельно по доске."},
+			Description: "Медиана дневного оборота в RUB за formation window (20 основных полнолотовых дней) по унаследованной конвенции bonds/liquidity.go: quantity regular trades трактуется как лоты (price·quantity·facevalue/100·lotsize·FX), это не доказательство единиц L2; NULL — недостаточно валидных дней, missing FX/spread. Порог — p60 отдельно по доске."},
 		{Source: bondResearchUniverseTable, Series: "trade_count", Title: "Медианное число регулярных сделок", Unit: "сделок", Frequency: "M", Origin: universeOrigin,
 			Description: "Медиана дневного числа сделок основного режима; 0 с доказанным покрытием ленты входит как 0, молчащая лента без покрытия — missing."},
 		{Source: bondResearchUniverseTable, Series: "spread_bp", Title: "Медианный спред облигации", Unit: "б.п.", Frequency: "M", Origin: universeOrigin,
@@ -1144,17 +1165,17 @@ keys AS (
     SELECT minute, board, sec_code FROM gaps
 )
 SELECT k.minute, k.board, k.sec_code,
-       if(sm.snapshot_count > 0, sm.last_mid, CAST(NULL AS Nullable(Float64))) AS last_mid,
-       if(sm.valid_snapshot_count > 0, sm.last_valid_mid, CAST(NULL AS Nullable(Float64))) AS last_valid_mid,
-       if(sm.valid_snapshot_count > 0, sm.last_valid_at, CAST(NULL AS Nullable(DateTime64(3, 'UTC')))) AS last_valid_at,
-       if(sm.valid_snapshot_count > 0, sm.bid, CAST(NULL AS Nullable(Float64))) AS bid,
-       if(sm.valid_snapshot_count > 0, sm.ask, CAST(NULL AS Nullable(Float64))) AS ask,
-       if(sm.valid_snapshot_count > 0, sm.spread_bp, CAST(NULL AS Nullable(Float64))) AS spread_bp,
-       if(sm.valid_snapshot_count > 0, sm.bid_depth_qty, CAST(NULL AS Nullable(Int64))) AS bid_depth_qty,
-       if(sm.valid_snapshot_count > 0, sm.ask_depth_qty, CAST(NULL AS Nullable(Int64))) AS ask_depth_qty,
-       sm.valid_snapshot_count AS valid_snapshot_count,
-       g.gap_count AS gap_count,
-       multiIf(g.gap_count > 0, 'gap', sm.valid_snapshot_count > 0, 'ok', 'invalid') AS quality
+       if(ifNull(sm.snapshot_count, 0) > 0, sm.last_mid, CAST(NULL AS Nullable(Float64))) AS last_mid,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.last_valid_mid, CAST(NULL AS Nullable(Float64))) AS last_valid_mid,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.last_valid_at, CAST(NULL AS Nullable(DateTime64(3, 'UTC')))) AS last_valid_at,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.bid, CAST(NULL AS Nullable(Float64))) AS bid,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.ask, CAST(NULL AS Nullable(Float64))) AS ask,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.spread_bp, CAST(NULL AS Nullable(Float64))) AS spread_bp,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.bid_depth_qty, CAST(NULL AS Nullable(Int64))) AS bid_depth_qty,
+       if(ifNull(sm.valid_snapshot_count, 0) > 0, sm.ask_depth_qty, CAST(NULL AS Nullable(Int64))) AS ask_depth_qty,
+       ifNull(sm.valid_snapshot_count, 0) AS valid_snapshot_count,
+       ifNull(g.gap_count, 0) AS gap_count,
+       multiIf(ifNull(g.gap_count, 0) > 0, 'gap', ifNull(sm.valid_snapshot_count, 0) > 0, 'ok', 'invalid') AS quality
 FROM keys AS k
 LEFT JOIN snap_minutes AS sm ON k.minute = sm.minute AND k.board = sm.board AND k.sec_code = sm.sec_code
 LEFT JOIN gaps AS g ON k.minute = g.minute AND k.board = g.board AND k.sec_code = g.sec_code
@@ -1206,7 +1227,12 @@ WHERE board IN ('TQCB', 'TQOB', 'TQOY')`,
 		"исключения. Состав фиксируется один раз до первого дня месяца (created_at < first_evaluation_ts) " +
 		"и не заменяется при делистинге; при <10 полных кандидатах или <20 основных днях — " +
 		"insufficient_candidates/warmup без fallback и synthetic backfill. turnover_rub — в рублях " +
-		"с PIT FX published_at<=начало дня; NULL не равен нулю. Это аудит отбора, не рекомендация.",
+		"с PIT FX published_at<=начало дня; quantity regular trades трактуется как лоты по унаследованной " +
+		"конвенции bonds/liquidity.go (price·quantity·facevalue/100·lotsize·FX) — это не доказательство " +
+		"единиц L2; NULL не равен нулю. Трактовка per-day absence: отдельной записи (день, член когорты, " +
+		"причина) нет — статус бумаги хранится в PIT bond_instrument_daily.status, а отсутствие валидных " +
+		"наблюдений выводится из покрытия v_bond_orderbook_minute/transaq_trades_regular и exclusion_reason " +
+		"отчёта. Это аудит отбора, не рекомендация.",
 	Columns: map[string]string{
 		"ruleset_version":           "Версия правила отбора; bond-thin-v1",
 		"universe_month":            "Месяц когорты (первый день месяца, дата без времени)",
@@ -1214,14 +1240,14 @@ WHERE board IN ('TQCB', 'TQOB', 'TQOY')`,
 		"sec_code":                  "Код бумаги Transaq",
 		"universe_status":           "formed — пороги применены; insufficient_candidates — <10 полных кандидатов; warmup — <20 подтверждённых основных дней",
 		"selected":                  "1 — прошёл liquidity и thin-book gates; 0 — нет",
-		"exclusion_reason":          "Причина исключения: excluded_missing_fx, excluded_missing_spread, excluded_insufficient_days, excluded_liquidity_gate, excluded_thin_book_gate, insufficient_candidates, warmup; пусто у выбранного",
+		"exclusion_reason":          "Причина исключения: excluded_missing_fx, excluded_missing_spread, excluded_instrument_scale, excluded_insufficient_days, excluded_liquidity_gate, excluded_thin_book_gate, insufficient_candidates, warmup; пусто у выбранного",
 		"formation_start_date":      "Первый день formation window (последние 20 основных дней до месяца); NULL — дней нет",
 		"formation_end_date":        "Последний день formation window; NULL — дней нет",
 		"required_formation_days":   "Требуемое число подтверждённых основных дней (20)",
 		"valid_days":                "Число валидных дней кандидата (календарь main, PIT инструмент, покрытие потоков)",
 		"instrument_status":         "PIT-статус инструмента на cutoff (active/matured/unknown)",
 		"currency":                  "Валюта номинала из PIT-справочника (RUB или иностранная)",
-		"turnover_rub":              "Медиана дневного оборота в RUB за formation window; NULL — нет допустимого FX/дней, не ноль",
+		"turnover_rub":              "Медиана дневного оборота в RUB за formation window по унаследованной конвенции bonds/liquidity.go (quantity=лоты: price·quantity·facevalue/100·lotsize·FX; не доказательство единиц L2); NULL — нет допустимого FX/дней, не ноль",
 		"trade_count":               "Медиана дневного числа регулярных сделок; 0 с доказанным покрытием входит как 0",
 		"spread_bp":                 "Медиана дневных медиан спреда (б.п.) по валидным двусторонним снимкам; NULL — снимков не было",
 		"turnover_rub_p60":          "Порог turnover_rub: nearest-rank p60 по полным кандидатам доски (ceil(0.6*N)); NULL — insufficient_candidates/warmup",

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -288,7 +289,7 @@ func testInstrumentRow(board, sec, currency string, observed time.Time) bondInst
 	return bondInstrumentDailyRow{
 		Date: date(2026, time.November, 30), Board: board, SecCode: sec,
 		Lotsize: testU32(1), Facevalue: floatPtr(100), Currency: currency,
-		Minstep: floatPtr(0.01), Decimals: testU8(4), Status: instrumentStatusActive,
+		Minstep: floatPtr(0.0001), Decimals: testU8(4), Status: instrumentStatusActive,
 		Source: instrumentSourceTransaq, SourceHash: strings.Repeat("i", 64), ObservedAt: observed,
 	}
 }
@@ -728,7 +729,7 @@ func TestBondThinV1DelistingWithoutReplacementAndAnomalyIndependence(t *testing.
 		bondInstrumentDailyRow{
 			Date: date(2027, time.January, 5), Board: boardTQCB, SecCode: "A9",
 			Lotsize: testU32(1), Facevalue: floatPtr(100), Currency: "RUB",
-			Minstep: floatPtr(0.01), Decimals: testU8(4), Status: instrumentStatusMatured,
+			Minstep: floatPtr(0.0001), Decimals: testU8(4), Status: instrumentStatusMatured,
 			Source: instrumentSourceTransaq, SourceHash: strings.Repeat("d", 64), ObservedAt: afterCutoff,
 		},
 		testInstrumentRow(boardTQCB, "NEW", "RUB", afterCutoff),
@@ -802,7 +803,7 @@ func TestResearchExportDeterministicCSVAndManifest(t *testing.T) {
 			{Date: date(2026, time.December, 1), Board: boardTQCB, Regime: sessionRegimeMain, StartAt: time.Date(2026, 12, 1, 7, 0, 0, 0, time.UTC), EndAt: time.Date(2026, 12, 1, 15, 50, 0, 0, time.UTC), ObservedAt: observed, EffectiveFrom: date(2026, time.November, 1), Source: "https://fs.moex.com/files/1", SourceHash: strings.Repeat("c", 64)},
 		},
 		InstrumentDaily: []bondInstrumentDailyRow{
-			{Date: date(2026, time.November, 30), Board: boardTQCB, SecCode: "AA", Lotsize: testU32(1), Facevalue: floatPtr(100), Currency: "RUB", Minstep: floatPtr(0.01), Decimals: testU8(4), Status: instrumentStatusActive, Source: instrumentSourceTransaq, SourceHash: strings.Repeat("i", 64), ObservedAt: observed},
+			{Date: date(2026, time.November, 30), Board: boardTQCB, SecCode: "AA", Lotsize: testU32(1), Facevalue: floatPtr(100), Currency: "RUB", Minstep: floatPtr(0.0001), Decimals: testU8(4), Status: instrumentStatusActive, Source: instrumentSourceTransaq, SourceHash: strings.Repeat("i", 64), ObservedAt: observed},
 		},
 		FXSnapshots: []bondFXSnapshotRow{
 			{Currency: "USD", Nominal: 1, Rate: 80, EffectiveFrom: date(2026, time.December, 1), ObservedAt: observed, PublishedAt: observed, Source: "https://www.cbr.ru/scripts/XML_daily.asp", SourceHash: strings.Repeat("f", 64)},
@@ -1026,7 +1027,7 @@ func TestUniverseTapeCoverageRequiresIndependentEvidence(t *testing.T) {
 	}
 	instRows := [][]any{{
 		inst.Date, inst.Board, inst.SecCode, uint32(1), float64(100), inst.Currency,
-		float64(0.01), uint8(4), inst.Status, inst.Source, inst.SourceHash, inst.ObservedAt,
+		float64(0.0001), uint8(4), inst.Status, inst.Source, inst.SourceHash, inst.ObservedAt,
 	}}
 	// Main-session snapshots есть (BookCovered), regular trades отсутствуют (нет
 	// независимого доказательства покрытия ленты сделок).
@@ -1370,10 +1371,14 @@ func TestBondResearchDocsGrantsAndMCPCheck(t *testing.T) {
 		"v_transaq_orderbook_main",
 		"v_bond_orderbook_minute",
 		"v_bond_research_universe",
+		"SETTINGS non_replicated_deduplication_window = 1000",
 	} {
 		if !strings.Contains(architecture, token) {
 			t.Fatalf("ARCHITECTURE.md missing %q", token)
 		}
+	}
+	if got := strings.Count(architecture, "SETTINGS non_replicated_deduplication_window = 1000;"); got != 2 {
+		t.Fatalf("ARCHITECTURE.md dedup setting copies = %d, want 2 (events + snapshots)", got)
 	}
 	readme := read("README.md")
 	for _, token := range []string{"v_transaq_orderbook_main", "v_bond_orderbook_minute", "v_bond_research_universe"} {
@@ -1382,9 +1387,341 @@ func TestBondResearchDocsGrantsAndMCPCheck(t *testing.T) {
 		}
 	}
 	roadmap := read(filepath.Join("docs", "ROADMAP_OFZ_MARKET.md"))
-	for _, token := range []string{"v_transaq_orderbook_main", "v_bond_orderbook_minute", "v_bond_research_universe"} {
+	for _, token := range []string{
+		"v_transaq_orderbook_main", "v_bond_orderbook_minute", "v_bond_research_universe",
+		"https://github.com/kmlebedev/treasury-autopilot/blob/main/docs/specs/2026-12-15-bond-dislocations-design.md",
+		"https://github.com/kmlebedev/treasury-autopilot/blob/main/docs/plans/2026-12-15-bond-dislocations.md",
+	} {
 		if !strings.Contains(roadmap, token) {
 			t.Fatalf("docs/ROADMAP_OFZ_MARKET.md missing %q", token)
 		}
+	}
+	for _, broken := range []string{"superpowers/specs/2026-12-15-bond-dislocations", "superpowers/plans/2026-12-15-bond-dislocations", "`dagu validate dagu/bonds.yaml`"} {
+		if strings.Contains(roadmap, broken) {
+			t.Fatalf("docs/ROADMAP_OFZ_MARKET.md still contains broken link/command %q", broken)
+		}
+	}
+}
+
+// v_bond_orderbook_minute is a public view: its quality and counters must not
+// depend on the client's join_use_nulls setting. ClickHouse unit tests have no
+// server, so the test extracts the real outer SELECT expressions and evaluates
+// them with NULL for the unmatched LEFT JOIN side (join_use_nulls=1).
+func TestBondOrderbookMinuteJoinUseNullsGapOnlyMinute(t *testing.T) {
+	sql := buildBondOrderbookMinuteSelect("")
+	validExpr := minuteOuterExpr(t, sql, "valid_snapshot_count")
+	gapExpr := minuteOuterExpr(t, sql, "gap_count")
+	qualityExpr := minuteOuterExpr(t, sql, "quality")
+
+	// Gap-only minute: snap_minutes has no row (all sm.* NULL), gaps has one gap.
+	gapOnly := map[string]any{
+		"sm.snapshot_count":       nil,
+		"sm.valid_snapshot_count": nil,
+		"sm.last_mid":             nil,
+		"sm.last_valid_mid":       nil,
+		"sm.last_valid_at":        nil,
+		"sm.bid":                  nil,
+		"sm.ask":                  nil,
+		"sm.spread_bp":            nil,
+		"sm.bid_depth_qty":        nil,
+		"sm.ask_depth_qty":        nil,
+		"g.gap_count":             int64(1),
+	}
+	if got := evalMinuteExpr(t, validExpr, gapOnly); got != int64(0) {
+		t.Fatalf("gap-only minute under join_use_nulls=1: valid_snapshot_count = %#v, want 0 (NOT NULL); expr=%s", got, validExpr)
+	}
+	if got := evalMinuteExpr(t, gapExpr, gapOnly); got != int64(1) {
+		t.Fatalf("gap-only minute under join_use_nulls=1: gap_count = %#v, want 1; expr=%s", got, gapExpr)
+	}
+	if got := evalMinuteExpr(t, qualityExpr, gapOnly); got != "gap" {
+		t.Fatalf("gap-only minute under join_use_nulls=1: quality = %#v, want gap (not invalid/NULL); expr=%s", got, qualityExpr)
+	}
+
+	// Snapshot-only minute: gaps has no row (g.gap_count NULL), snap_minutes has a valid snapshot.
+	snapshotOnly := map[string]any{
+		"sm.snapshot_count":       int64(2),
+		"sm.valid_snapshot_count": int64(2),
+		"sm.last_mid":             float64(100),
+		"sm.last_valid_mid":       float64(100),
+		"sm.last_valid_at":        nil,
+		"sm.bid":                  nil,
+		"sm.ask":                  nil,
+		"sm.spread_bp":            nil,
+		"sm.bid_depth_qty":        nil,
+		"sm.ask_depth_qty":        nil,
+		"g.gap_count":             nil,
+	}
+	if got := evalMinuteExpr(t, gapExpr, snapshotOnly); got != int64(0) {
+		t.Fatalf("snapshot-only minute under join_use_nulls=1: gap_count = %#v, want 0 (NOT NULL); expr=%s", got, gapExpr)
+	}
+	if got := evalMinuteExpr(t, validExpr, snapshotOnly); got != int64(2) {
+		t.Fatalf("snapshot-only minute under join_use_nulls=1: valid_snapshot_count = %#v, want 2; expr=%s", got, validExpr)
+	}
+	if got := evalMinuteExpr(t, qualityExpr, snapshotOnly); got != "ok" {
+		t.Fatalf("snapshot-only minute under join_use_nulls=1: quality = %#v, want ok; expr=%s", got, qualityExpr)
+	}
+}
+
+func minuteOuterExpr(t *testing.T, sql, alias string) string {
+	t.Helper()
+	idx := strings.LastIndex(sql, "\nSELECT ")
+	if idx < 0 {
+		t.Fatalf("outer SELECT not found in v_bond_orderbook_minute SQL:\n%s", sql)
+	}
+	for _, line := range strings.Split(sql[idx+1:], "\n") {
+		trimmed := strings.TrimSuffix(strings.TrimSpace(line), ",")
+		if suffix := " AS " + alias; strings.HasSuffix(trimmed, suffix) {
+			return strings.TrimSpace(strings.TrimSuffix(trimmed, suffix))
+		}
+	}
+	t.Fatalf("outer SELECT expression %q not found:\n%s", alias, sql)
+	return ""
+}
+
+type minuteExprParser struct {
+	t   *testing.T
+	src string
+	pos int
+}
+
+func evalMinuteExpr(t *testing.T, expr string, env map[string]any) any {
+	t.Helper()
+	p := &minuteExprParser{t: t, src: expr}
+	val := p.parseComparison(env)
+	p.skipSpace()
+	if p.pos != len(p.src) {
+		t.Fatalf("unexpected trailing text %q in expression %q", p.src[p.pos:], expr)
+	}
+	return val
+}
+
+func (p *minuteExprParser) skipSpace() {
+	for p.pos < len(p.src) && (p.src[p.pos] == ' ' || p.src[p.pos] == '\n' || p.src[p.pos] == '\t') {
+		p.pos++
+	}
+}
+
+func (p *minuteExprParser) parseComparison(env map[string]any) any {
+	left := p.parsePrimary(env)
+	p.skipSpace()
+	if p.pos < len(p.src) && p.src[p.pos] == '>' {
+		p.pos++
+		right := p.parsePrimary(env)
+		if left == nil || right == nil {
+			return nil
+		}
+		l, okL := left.(int64)
+		r, okR := right.(int64)
+		if !okL || !okR {
+			p.t.Fatalf("comparison expects integers, got %#v > %#v in %q", left, right, p.src)
+		}
+		return l > r
+	}
+	return left
+}
+
+func (p *minuteExprParser) parsePrimary(env map[string]any) any {
+	p.skipSpace()
+	if p.pos >= len(p.src) {
+		p.t.Fatalf("unexpected end of expression %q", p.src)
+	}
+	ch := p.src[p.pos]
+	switch {
+	case ch == '(':
+		p.pos++
+		val := p.parseComparison(env)
+		p.skipSpace()
+		if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			p.t.Fatalf("missing ')' in expression %q", p.src)
+		}
+		p.pos++
+		return val
+	case ch == '\'':
+		p.pos++
+		start := p.pos
+		for p.pos < len(p.src) && p.src[p.pos] != '\'' {
+			p.pos++
+		}
+		if p.pos >= len(p.src) {
+			p.t.Fatalf("unterminated string in expression %q", p.src)
+		}
+		s := p.src[start:p.pos]
+		p.pos++
+		return s
+	case ch >= '0' && ch <= '9':
+		start := p.pos
+		for p.pos < len(p.src) && p.src[p.pos] >= '0' && p.src[p.pos] <= '9' {
+			p.pos++
+		}
+		n, err := strconv.ParseInt(p.src[start:p.pos], 10, 64)
+		if err != nil {
+			p.t.Fatalf("bad integer %q in expression %q", p.src[start:p.pos], p.src)
+		}
+		return n
+	}
+	start := p.pos
+	for p.pos < len(p.src) {
+		c := p.src[p.pos]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' {
+			p.pos++
+			continue
+		}
+		break
+	}
+	if start == p.pos {
+		p.t.Fatalf("unexpected character %q in expression %q", p.src[p.pos], p.src)
+	}
+	ident := p.src[start:p.pos]
+	p.skipSpace()
+	if p.pos < len(p.src) && p.src[p.pos] == '(' {
+		p.pos++
+		if ident == "CAST" {
+			// CAST(NULL AS Nullable(...)) evaluates to NULL.
+			depth := 1
+			for p.pos < len(p.src) && depth > 0 {
+				switch p.src[p.pos] {
+				case '(':
+					depth++
+				case ')':
+					depth--
+				}
+				p.pos++
+			}
+			return nil
+		}
+		var args []any
+		p.skipSpace()
+		if p.pos < len(p.src) && p.src[p.pos] != ')' {
+			for {
+				args = append(args, p.parseComparison(env))
+				p.skipSpace()
+				if p.pos < len(p.src) && p.src[p.pos] == ',' {
+					p.pos++
+					continue
+				}
+				break
+			}
+		}
+		p.skipSpace()
+		if p.pos >= len(p.src) || p.src[p.pos] != ')' {
+			p.t.Fatalf("missing ')' after %s in expression %q", ident, p.src)
+		}
+		p.pos++
+		switch ident {
+		case "ifNull":
+			if len(args) != 2 {
+				p.t.Fatalf("ifNull expects 2 args, got %d in %q", len(args), p.src)
+			}
+			if args[0] == nil {
+				return args[1]
+			}
+			return args[0]
+		case "if":
+			if len(args) != 3 {
+				p.t.Fatalf("if expects 3 args, got %d in %q", len(args), p.src)
+			}
+			if minuteExprTruthy(args[0]) {
+				return args[1]
+			}
+			return args[2]
+		case "multiIf":
+			if len(args) < 3 || len(args)%2 == 0 {
+				p.t.Fatalf("multiIf expects condition/value pairs plus default, got %d args in %q", len(args), p.src)
+			}
+			for i := 0; i+1 < len(args)-1; i += 2 {
+				if minuteExprTruthy(args[i]) {
+					return args[i+1]
+				}
+			}
+			return args[len(args)-1]
+		default:
+			p.t.Fatalf("unsupported function %s in expression %q", ident, p.src)
+		}
+	}
+	val, ok := env[ident]
+	if !ok {
+		p.t.Fatalf("unknown identifier %q in expression %q", ident, p.src)
+	}
+	return val
+}
+
+func minuteExprTruthy(v any) bool {
+	switch x := v.(type) {
+	case nil:
+		// ClickHouse multiIf/if treat a NULL condition as not matched.
+		return false
+	case bool:
+		return x
+	case int64:
+		return x != 0
+	default:
+		return false
+	}
+}
+
+func TestBondThinV1InstrumentScaleConsistency(t *testing.T) {
+	observed := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	days := testDays(20)
+	const scaleReason = "excluded_instrument_scale"
+
+	build := func(extraInstrument *bondInstrumentDailyRow) ([]bondResearchUniverseRow, map[string]bondResearchUniverseRow) {
+		input := testUniverseBase([]string{boardTQCB}, 20)
+		for i := 0; i < 10; i++ {
+			sec := fmt.Sprintf("A%d", i)
+			input.Instruments = append(input.Instruments, testInstrumentRow(boardTQCB, sec, "RUB", observed))
+			input.Days = append(input.Days, testDaysForCandidate(days, boardTQCB, sec, float64((i+1)*100), 5, float64((i+1)*10), false)...)
+		}
+		if extraInstrument != nil {
+			row := *extraInstrument
+			input.Instruments = append(input.Instruments, row)
+			input.Days = append(input.Days, testDaysForCandidate(days, boardTQCB, row.SecCode, 999999, 5, 9999, false)...)
+		}
+		res, err := BuildResearchUniverse(input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byKey := map[string]bondResearchUniverseRow{}
+		for _, row := range res.Rows {
+			byKey[row.Board+"|"+row.SecCode] = row
+		}
+		return res.Rows, byKey
+	}
+
+	// Mismatch: minstep*10^decimals != 1 (0.01 * 10^4 = 100) — explicit
+	// instrument-scale exclusion, not selected, excluded from thresholds even
+	// with extreme metrics.
+	bad := testInstrumentRow(boardTQCB, "BADSCALE", "RUB", observed)
+	bad.Minstep = floatPtr(0.01)
+	bad.Decimals = testU8(4)
+	_, byKey := build(&bad)
+	if row := byKey["TQCB|BADSCALE"]; row.ExclusionReason != scaleReason || row.Selected || row.ThresholdPopulation != 10 ||
+		row.TurnoverRubP60 == nil || *row.TurnoverRubP60 != 600 {
+		t.Fatalf("mismatched minstep/decimals must be excluded_instrument_scale and out of threshold population: %+v", row)
+	}
+	if row := byKey["TQCB|A9"]; !row.Selected || row.ExclusionReason != "" || row.ThresholdPopulation != 10 {
+		t.Fatalf("valid scale candidate must stay selected with population 10: %+v", row)
+	}
+	if row := byKey["TQCB|A5"]; row.TurnoverRubP60 == nil || *row.TurnoverRubP60 != 600 || row.SpreadBPP60 == nil || *row.SpreadBPP60 != 60 {
+		t.Fatalf("mismatch candidate leaked into quantiles: %+v", row)
+	}
+
+	// Valid scale: 0.0001 * 10^4 == 1 passes (covered by A0..A9 above).
+	if row := byKey["TQCB|A0"]; row.ExclusionReason == scaleReason {
+		t.Fatalf("valid 0.0001/4 scale was rejected: %+v", row)
+	}
+
+	// Missing minstep or decimals: existing completeness rules unchanged
+	// (no scale exclusion; candidate participates in threshold population).
+	missing := testInstrumentRow(boardTQCB, "MISSINGSCALE", "RUB", observed)
+	missing.Minstep = nil
+	_, byMissing := build(&missing)
+	if row := byMissing["TQCB|MISSINGSCALE"]; row.ExclusionReason == scaleReason || row.ThresholdPopulation != 11 {
+		t.Fatalf("missing minstep must not trigger scale exclusion: %+v", row)
+	}
+	missingDecimals := testInstrumentRow(boardTQCB, "MISSINGDEC", "RUB", observed)
+	missingDecimals.Decimals = nil
+	_, byMissingDec := build(&missingDecimals)
+	if row := byMissingDec["TQCB|MISSINGDEC"]; row.ExclusionReason == scaleReason || row.ThresholdPopulation != 11 {
+		t.Fatalf("missing decimals must not trigger scale exclusion: %+v", row)
 	}
 }
