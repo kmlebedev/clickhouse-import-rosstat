@@ -135,6 +135,13 @@ GRANT SELECT ON default.v_bond_liquidity TO kimi_reader;
 GRANT SELECT ON default.v_bond_screen TO kimi_reader;
 GRANT SELECT ON default.v_bond_top TO kimi_reader;
 GRANT SELECT ON default.v_bond_calculator TO kimi_reader;
+-- Исследовательский контур bond-dislocations (research-bond-dislocations):
+-- v_transaq_orderbook_main / v_bond_orderbook_minute / v_bond_research_universe.
+-- Сырые transaq_orderbook_events/snapshots, bond_session_calendar,
+-- bond_instrument_daily, bond_fx_snapshot и bond_research_universe агенту не выданы.
+GRANT SELECT ON default.v_transaq_orderbook_main TO kimi_reader;
+GRANT SELECT ON default.v_bond_orderbook_minute TO kimi_reader;
+GRANT SELECT ON default.v_bond_research_universe TO kimi_reader;
 -- Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue #377):
 -- минимальный набор полей с атрибуцией; сырая acra_ratings агенту не выдана.
 GRANT SELECT ON default.v_acra_ratings TO kimi_reader;

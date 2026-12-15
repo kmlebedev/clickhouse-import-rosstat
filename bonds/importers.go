@@ -7,6 +7,10 @@ var bondImporters = []chimport.ImportStat{
 	&moexBondCashflows{},
 	&bondYield{},
 	&bondLiquidity{},
+	&bondSessionCalendar{},
+	&bondInstrumentDaily{},
+	&bondFXSnapshot{},
+	&bondResearchUniverse{},
 }
 
 func init() {
