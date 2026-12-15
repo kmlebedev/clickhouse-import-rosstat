@@ -1,11 +1,25 @@
 package bonds
 
 import (
+	"fmt"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/ClickHouse/clickhouse-go/v2/lib/driver"
 )
+
+const defaultBondDailyCandlePeriod uint16 = 5
+
+func bondDailyCandlePeriod() uint16 {
+	if raw := strings.TrimSpace(os.Getenv("BOND_DAILY_CANDLE_PERIOD")); raw != "" {
+		if v, err := strconv.ParseUint(raw, 10, 16); err == nil && v > 0 {
+			return uint16(v)
+		}
+	}
+	return defaultBondDailyCandlePeriod
+}
 
 // bondYieldCalcQuery собирает SQL-расчёт доходности. Арифметика (НКД, dirty price,
 // бисекция эффективной доходности, дюрация, статусы, risk flags, горизонтные факты)
@@ -13,9 +27,10 @@ import (
 // отсутствующих таблиц Transaq.
 func bondYieldCalcQuery(calcDate time.Time, hasSec, hasCandles bool) string {
 	q := bondYieldCalcSQL
-	q = strings.ReplaceAll(q, "{{CALC_DATE}}", calcDate.Format("2006-01-02"))
 	q = strings.ReplaceAll(q, "{{SECMETA_CTE}}", bondSecMetaCTE(hasSec))
 	q = strings.ReplaceAll(q, "{{CANDLES_CTE}}", bondCandlesCTE(hasCandles))
+	q = strings.ReplaceAll(q, "{{DAILY_PERIOD}}", fmt.Sprintf("%d", bondDailyCandlePeriod()))
+	q = strings.ReplaceAll(q, "{{CALC_DATE}}", calcDate.Format("2006-01-02"))
 	return q
 }
 
@@ -48,13 +63,16 @@ func bondCandlesCTE(has bool) string {
 )`
 	}
 	// transaq-clickhouse-exporter пишет дневную историю Transaq в transaq_candles
-	// видом свечей с period=5 (ID вида 86400 секунд на staging 2026-12-15); это
+	// видом свечей с period=86400; period в таблице — ID вида (на staging 2026-12-15
+	// это 5), поэтому ID вынесен в BOND_DAILY_CANDLE_PERIOD с дефолтом 5. Это
 	// единственный ценовой источник калькулятора: последний завершённый день.
 	return `candles AS (
     SELECT sec_code, argMax(close, date) AS last_close, max(date) AS last_time,
            toUInt8(1) AS present
     FROM transaq_candles FINAL
-    WHERE period = 5 AND close > 0 AND date < toDate(now('Europe/Moscow'))
+    WHERE period = {{DAILY_PERIOD}} AND close > 0
+      AND date < toDate('{{CALC_DATE}}')
+      AND date >= toDate('{{CALC_DATE}}') - INTERVAL 120 DAY
     GROUP BY sec_code
 )`
 }
@@ -422,10 +440,7 @@ flags AS (
                if(amortizing = 1, 'amortizing', ''),
                if(has_put = 1 AND put_date != toDate(0) AND dateDiff('day', settle_date, put_date) <= 90, 'put_within_90d', ''),
                if((put_ok = 1 AND put_price <= 0) OR (call_ok = 1 AND call_price <= 0), 'offer_price_assumed', ''),
-               if(liquidity_status = 'quoted' AND (bid IS NULL OR bid <= 0), 'no_bid', ''),
-               if(trade_count > 0 AND trade_count < 3, 'low_turnover', ''),
-               if(spread_bp IS NOT NULL AND spread_bp > 200, 'wide_spread', ''),
-               if(price_time IS NOT NULL AND dateDiff('day', toDate(price_time), calc_date) > 3, 'price_stale', ''),
+               if(price_time IS NOT NULL AND dateDiff('day', toDate(price_time), calc_date) > 7, 'price_stale', ''),
                if((ytm IS NOT NULL OR ytp IS NOT NULL OR ytc IS NOT NULL) AND coupon_type = 'indexed', 'indexed_nominal', ''),
                if((ytm IS NOT NULL OR ytp IS NOT NULL OR ytc IS NOT NULL) AND coupon_type = 'floating'
                   AND length(arrayFilter(x -> x.1 > settle_date AND x.1 <= if(yield_date != toDate(0), yield_date, maturity_date)
@@ -436,8 +451,8 @@ flags AS (
 final AS (
     SELECT *,
            arrayStringConcat(flags_arr, ',') AS risk_flags,
-           multiIf(arrayExists(x -> x IN ('very_high_yield_gt_80', 'no_bid', 'price_stale', 'yield_outlier'), flags_arr), 'high',
-                   arrayExists(x -> x IN ('high_yield_gt_40', 'wide_spread', 'low_turnover', 'no_trades',
+           multiIf(arrayExists(x -> x IN ('very_high_yield_gt_80', 'price_stale', 'yield_outlier'), flags_arr), 'high',
+                   arrayExists(x -> x IN ('high_yield_gt_40',
                                           'floating_coupon_assumed', 'indexed_nominal'), flags_arr), 'medium',
                    'low') AS risk_level
     FROM flags

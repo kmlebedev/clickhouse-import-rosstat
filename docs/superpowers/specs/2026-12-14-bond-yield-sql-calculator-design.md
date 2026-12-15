@@ -15,7 +15,7 @@
 - `v_bond_cashflow_calendar` — график купонов/амортизации/погашения/оферт;
 - Transaq (`transaq_securities`, `transaq_candles`) — цена только из дневной истории
   (`period=5`, `argMax(close,date)`, последний завершённый день), валюта, `lotsize`;
-  `transaq_trades`/`transaq_quotes` в цене не участвуют, `liquidity_status= daily`.
+  `transaq_trades`/`transaq_quotes` в цене не участвуют, `liquidity_status = daily`.
 - `v_bond_liquidity` — оборот, сделки, давность, возраст котировки;
 - `v_acra_ratings` — рейтинг ACRA (если таблица есть; пустая — `rating_status=missing`).
 

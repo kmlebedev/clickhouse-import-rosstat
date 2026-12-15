@@ -16,6 +16,9 @@ import (
 
 func TestBondYieldCalcQueryContract(t *testing.T) {
 	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true)
+	if strings.Contains(q, "FROM transaq_trades") || strings.Contains(q, "FROM transaq_quotes") {
+		t.Fatal("calc SQL must not read transaq_trades/transaq_quotes")
+	}
 	for _, want := range []string{
 		"toDate('2026-12-14')",
 		"arrayFold", "range(if(s.4 = 1, 60, 0))", "isFinite", "pow(1 +",
@@ -25,6 +28,8 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 		"settle_date", "lot_size", "buy_price", "buy_yield_to_put_or_maturity",
 		"coupon_due_30d", "principal_due_30d", "fits_horizon_30d",
 		"offer_price_assumed", "risk_flags",
+		"FROM transaq_candles FINAL", "period = 5", "date < toDate('2026-12-14')",
+		"date >= toDate('2026-12-14') - INTERVAL 120 DAY",
 	} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("SQL query does not contain %q", want)
@@ -207,7 +212,7 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 	// transaq_candles видом period=5 (ID вида 86400 секунд).
 	for _, ddl := range []string{
 		`CREATE TABLE transaq_candles (
-			date DateTime('Europe/Moscow'), sec_code LowCardinality(FixedString(16)),
+			date DateTime('Europe/Moscow'), sec_code FixedString(16),
 			period UInt16, open Float32, close Float32, high Float32, low Float32, volume UInt64
 		) ENGINE = ReplacingMergeTree() ORDER BY (date, sec_code, period)`,
 		`CREATE TABLE transaq_securities (
@@ -256,6 +261,15 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 		if c.CleanPrice != nil {
 			candleDate := time.Date(2025, 12, 30, 0, 0, 0, 0, time.UTC)
 			if err = candleBatch.Append(candleDate, c.SecID, uint16(5), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), uint64(1)); err != nil {
+				t.Fatal(err)
+			}
+			// Старая и будущая свечи не должны попасть в argMax: проверяем и argMax, и date < calc_date.
+			oldDate := time.Date(2025, 12, 29, 0, 0, 0, 0, time.UTC)
+			if err = candleBatch.Append(oldDate, c.SecID, uint16(5), 1, 1, 1, 1, uint64(1)); err != nil {
+				t.Fatal(err)
+			}
+			todayDate := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+			if err = candleBatch.Append(todayDate, c.SecID, uint16(5), 999, 999, 999, 999, uint64(1)); err != nil {
 				t.Fatal(err)
 			}
 		}

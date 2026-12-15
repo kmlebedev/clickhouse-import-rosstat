@@ -90,14 +90,14 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 		bondYieldSeriesEntry("modified_duration", "Модифицированная дюрация облигации", "лет",
 			"duration / (1 + yield_to_put_or_maturity/100): чувствительность цены к изменению доходности."),
 		bondYieldSeriesEntry("spread_bp", "Спред bid/ask облигации", "б.п.",
-			"(ask − bid) / середина × 10000 из transaq_quotes. NULL — нет двусторонней "+
-				"котировки; wide_spread в risk_flags ставится при spread > 200 б.п."),
+			"NULL при дневных ценах: bid/ask в калькуляторе не собираются; "+
+				"исторические снимки могли содержать спред из transaq_quotes."),
 		bondYieldSeriesEntry("buy_ytm", "Доходность к погашению на цене покупки", "% годовых",
-			"YTM на исполнительной цене buy_price (ask при наличии, иначе clean_price); % годовых ACT/365."),
+			"YTM на дневной цене clean_price (buy_price; ask не используется); % годовых ACT/365."),
 		bondYieldSeriesEntry("buy_ytp", "Доходность к put-оферте на цене покупки", "% годовых",
 			"YTP на buy_price: потоки до ближайшей put-оферты."),
 		bondYieldSeriesEntry("buy_ytw", "Худшая доходность на цене покупки", "% годовых",
-			"min(buy_ytm, buy_ytc): консервативная доходность на ask."),
+			"min(buy_ytm, buy_ytc) на дневной цене."),
 		bondYieldSeriesEntry("buy_yield_to_put_or_maturity", "Выбранная доходность на цене покупки", "% годовых",
 			"buy_ytp при наличии put, иначе buy_ytm; именно этот ряд сортирует v_bond_top."),
 	}

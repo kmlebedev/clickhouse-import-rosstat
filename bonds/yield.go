@@ -250,6 +250,25 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	if err != nil {
 		return 0, err
 	}
+	if hasCandles {
+		period := bondDailyCandlePeriod()
+		var total, matched uint64
+		if err = conn.QueryRow(ctx, "SELECT count(), countIf(period = ?) FROM transaq_candles", period).Scan(&total, &matched); err != nil {
+			return 0, fmt.Errorf("%s: check transaq_candles period %d: %w", bondYieldTable, period, err)
+		}
+		if total > 0 && matched == 0 {
+			return 0, fmt.Errorf("%s: transaq_candles непуст, но нет строк period=%d (дневной вид 86400); проверьте BOND_DAILY_CANDLE_PERIOD и экспортёр", bondYieldTable, period)
+		}
+		if matched > 0 {
+			var latest time.Time
+			if err = conn.QueryRow(ctx, "SELECT max(date) FROM transaq_candles WHERE period = ?", period).Scan(&latest); err != nil {
+				return 0, fmt.Errorf("%s: check transaq_candles max date: %w", bondYieldTable, err)
+			}
+			if dateOnly(latest).Before(calcDate.AddDate(0, 0, -7)) {
+				log.Warnf("%s: последняя дневная свеча transaq_candles period=%d старше 7 дней (%s) — проверьте экспортёр", bondYieldTable, period, dateOnly(latest).Format("2006-01-02"))
+			}
+		}
+	}
 	query := bondYieldCalcQuery(calcDate, hasSec, hasCandles)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
