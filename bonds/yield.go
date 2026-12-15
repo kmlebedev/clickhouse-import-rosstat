@@ -372,6 +372,8 @@ func logTransaqSecInfo(ctx context.Context, conn driver.Conn) {
 		bondYieldTable, count)
 }
 
+// buildBondYieldRows — замороженный Go-оракул для parity-тестов; прод-путь
+// (Import) строит строки SQL-запросом bonds/yield_sql.go.
 func buildBondYieldRows(calcDate, settle, updatedAt time.Time, universe cashflowUniverse,
 	securities map[string]transaqSecurityMeta, trades map[string]transaqTradePrice,
 	quotes map[string]transaqQuotePrice, candles map[string]transaqCandlePrice) []bondYieldRow {

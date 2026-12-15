@@ -38,7 +38,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"currency = 'RUB'", "cost_total_per_lot", "cost_clean_per_lot", "nkd_per_lot",
+		"cost_total_per_lot", "cost_clean_per_lot", "nkd_per_lot",
 		"coupon_due_1d_per_lot", "coupon_due_7d_per_lot", "coupon_due_30d_per_lot",
 		"principal_due_1d_per_lot", "record_date_not_collected",
 	} {

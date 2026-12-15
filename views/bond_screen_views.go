@@ -32,7 +32,11 @@ liq AS (
     SELECT sec_code, board,
            argMax(turnover, date) AS turnover,
            argMax(days_since_last_trade, date) AS days_since_last_trade,
-           argMax(quote_age_sec, date) AS quote_age_sec
+           argMax(quote_age_sec, date) AS quote_age_sec,
+           argMax(trade_count, date) AS trade_count,
+           argMax(bid, date) AS bid,
+           argMax(ask, date) AS ask,
+           argMax(spread_bp, date) AS spread_bp
     FROM v_bond_liquidity
     GROUP BY sec_code, board
 ),
@@ -78,8 +82,11 @@ base AS (
            y.ytm AS ytm, y.ytp AS ytp, y.ytc AS ytc, y.ytw AS ytw,
            y.yield_to_put_or_maturity AS yield_to_put_or_maturity,
            y.duration AS duration, y.modified_duration AS modified_duration,
-           y.cashflow_count AS cashflow_count, y.bid AS bid, y.ask AS ask, y.spread_bp AS spread_bp,
-           y.trade_count AS trade_count, y.last_trade_time AS last_trade_time,
+           y.cashflow_count AS cashflow_count,
+           coalesce(liq.bid, y.bid) AS bid, coalesce(liq.ask, y.ask) AS ask,
+           coalesce(liq.spread_bp, y.spread_bp) AS spread_bp,
+           coalesce(liq.trade_count, y.trade_count) AS trade_count,
+           y.last_trade_time AS last_trade_time,
            y.liquidity_status AS liquidity_status, y.risk_flags AS risk_flags, y.risk_level AS risk_level,
            y.calculation_status AS calculation_status, y.settle_date AS settle_date, y.lot_size AS lot_size,
            y.buy_price AS buy_price, y.buy_price_source AS buy_price_source,
@@ -230,14 +237,14 @@ FROM b4`,
 		"accrued_interest":             "НКД в валюте выпуска",
 		"dirty_price":                  "Грязная цена в валюте выпуска",
 		"clean_price":                  "Чистая цена, % номинала из дневной свечи Transaq (transaq_candles period=5)",
-		"bid":                          "NULL при дневных ценах; исторические снимки могли содержать bid",
-		"ask":                          "NULL при дневных ценах; исторические снимки могли содержать ask",
+		"bid":                          "Лучший bid из v_bond_liquidity, % номинала; NULL — котировки нет",
+		"ask":                          "Лучший ask из v_bond_liquidity, % номинала; NULL — котировки нет",
 		"buy_price":                    "Цена для расчёта buy_* (дневная clean_price; ask не используется), % номинала",
 		"buy_price_source":             "clean_price:transaq_candle (исторические снимки могли содержать ask)",
 		"price_source":                 "transaq_candle (дневная свеча period=5); старые снимки могут содержать transaq_trade/transaq_quote",
 		"price_time":                   "Время цены (Europe/Moscow)",
-		"spread_bp":                    "NULL при дневных ценах",
-		"trade_count":                  "0 при дневных ценах",
+		"spread_bp":                    "Спред ask−bid к середине из v_bond_liquidity, б.п.; NULL — нет двусторонней котировки",
+		"trade_count":                  "Число сделок за дату из v_bond_liquidity",
 		"last_trade_time":              "NULL при дневных ценах",
 		"turnover":                     "Оборот из v_bond_liquidity (в валюте выпуска)",
 		"days_since_last_trade":        "Дней с последней сделки",
@@ -278,7 +285,7 @@ FROM b4`,
 		"structure_bucket":             "fixed/floating/indexed/amortizing/offer_assumed",
 		"quality_bucket":               "not_ok:<status>/illiquid/high_flags/medium_flags/clean",
 		"risk_bucket":                  "Кредитная ось (credit_bucket); структурный и исполнительный риск — отдельно",
-		"is_screenable":                "1 — ok, активный, есть buy_yield, traded/quoted, без price_stale/yield_outlier/no_bid",
+		"is_screenable":                "1 — ok, активный, есть buy_yield, daily (или исторические traded/quoted), без price_stale/yield_outlier/no_bid",
 		"is_clean_structure":           "1 — без floating_coupon_assumed/indexed_nominal/offer_price_assumed",
 		"benchmark_yield":              "Интерполированная КБД ЦБ на срок days_to_yield_date, %; NULL — нет кривой, срок вне кривой или выпуск не в RUB",
 		"spread_to_curve_pp":           "buy_yield_to_put_or_maturity − benchmark_yield, п.п.; только RUB-выпуски",
@@ -332,12 +339,12 @@ var bondCalculatorView = util.View{
        if(lot_size IS NULL OR principal_due_7d IS NULL, CAST(NULL AS Nullable(Float64)), principal_due_7d * lot_size) AS principal_due_7d_per_lot,
        if(lot_size IS NULL OR principal_due_30d IS NULL, CAST(NULL AS Nullable(Float64)), principal_due_30d * lot_size) AS principal_due_30d_per_lot,
        'record_date_not_collected' AS coupon_entitlement_status
-FROM v_bond_screen
-WHERE currency = 'RUB'`,
-	Comment: "Юнит-экономика RUB-выпусков на лот и горизонты 1/7/30 дней: стоимость чистки и НКД, " +
-		"известные купонные/principal события. Купоны в окне — календарные события, не гарантированный " +
-		"доход: дата фиксации не собрана (coupon_entitlement_status). Бюджет применяется в запросе " +
-		"панели: lots = floor(budget / cost_total_per_lot). FX не смешивается с рублёвым бюджетом.",
+FROM v_bond_screen`,
+	Comment: "Юнит-экономика всех выпусков на лот и горизонты 1/7/30 дней: стоимость чистки и НКД " +
+		"в валюте выпуска, известные купонные/principal события. Купоны в окне — календарные события, " +
+		"не гарантированный доход: дата фиксации не собрана (coupon_entitlement_status). Бюджет " +
+		"применяется в запросе панели: для RUB lots = floor(budget / cost_total_per_lot); для FX " +
+		"стоимость лота в валюте выпуска, рубли не пересчитываются и курс не прогнозируется.",
 	Columns: map[string]string{
 		"cost_clean_per_lot":        "Стоимость чистки на лот: buy_price/100 × face_value × lot_size",
 		"nkd_per_lot":               "НКД на лот: accrued_interest × lot_size",

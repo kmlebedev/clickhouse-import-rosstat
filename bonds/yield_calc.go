@@ -531,6 +531,9 @@ func scheduleGapStatus(rows []cashflowRow, settle, horizon time.Time) string {
 	return ""
 }
 
+// computeBondYield — замороженный Go-оракул для арифметических parity-фикстур;
+// прод-путь считает доходность SQL-запросом bonds/yield_sql.go и эту функцию
+// не вызывает. Цена сюда передаётся фикстурой, выбор цены — не её задача.
 func computeBondYield(settle time.Time, meta bondYieldMeta, rows []cashflowRow, price bondPrice) bondYieldResult {
 	settle = dateOnly(settle)
 	calcDate := dateOnly(meta.CalcDate)
