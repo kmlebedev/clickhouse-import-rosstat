@@ -377,13 +377,20 @@ func buildIndexPath(in indexPathInput) (*indexPath, error) {
 		day := indexPathDay{Day: d, CumKey: cumKey, CumRuonia: cumRuo, CumLogKey: cumLogKey, CumLogRuonia: cumLogRuo}
 		if !d.After(calc) {
 			day.KeyRate, _ = projectionActualAt(key, d)
-			r, ok := projectionActualAt(ruo, d)
-			if !ok {
-				r = day.KeyRate + spread
-			}
-			day.Ruonia = r
 			day.Source = indexPathSourceActual
-			day.IsBusinessDay = ruoDates[d]
+			// После последней публикации RUONIA (лаг публикации, отставший импорт) рабочие дни —
+			// будни, RUONIA — ключ + спред, как в будущем; до неё — дни публикации.
+			if len(ruo) > 0 && !d.After(ruo[len(ruo)-1].Date) {
+				r, ok := projectionActualAt(ruo, d)
+				if !ok {
+					r = day.KeyRate + spread
+				}
+				day.Ruonia = r
+				day.IsBusinessDay = ruoDates[d]
+			} else {
+				day.Ruonia = day.KeyRate + spread
+				day.IsBusinessDay = isWeekday(d)
+			}
 		} else {
 			level, step, ok := stepLevelOn(steps, current, d)
 			day.KeyRate = level

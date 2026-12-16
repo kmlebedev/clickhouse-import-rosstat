@@ -474,3 +474,43 @@ func TestBuildIndexPathConflictPropagates(t *testing.T) {
 		t.Fatalf("forecast release = %s", p.ForecastRelease.Format(dateLayout))
 	}
 }
+
+// Публикации RUONIA отстают от даты расчёта: будни после последней публикации — рабочие дни
+// (иначе сдвиг окна на 5/7 рабочих дней уезжает в прошлое), RUONIA в разрыве — ключ + спред,
+// а не застывшее последнее значение.
+func TestBuildIndexPathRuoniaGapAfterLastPublication(t *testing.T) {
+	calc := date(2026, time.December, 17)
+	from := date(2026, time.January, 5)
+	lastRuo := date(2026, time.November, 12)
+	key := weekdaysPoints(from, calc, func(d time.Time) float64 {
+		if d.After(lastRuo) {
+			return 15
+		}
+		return 16
+	})
+	ruo := weekdaysPoints(from, lastRuo, func(time.Time) float64 { return 15.8 })
+	p, err := buildIndexPath(indexPathInput{CalcDate: calc, KeyRate: key, Ruonia: ruo, End: date(2027, time.March, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mustPathDay(t, p, lastRuo)
+	gapDay := mustPathDay(t, p, date(2026, time.December, 16))
+	if !gapDay.IsBusinessDay {
+		t.Fatalf("weekday %s after last RUONIA publication is not a business day", gapDay.Day.Format(dateLayout))
+	}
+	weekdays := uint32(0)
+	for d := lastRuo.AddDate(0, 0, 1); !d.After(gapDay.Day); d = d.AddDate(0, 0, 1) {
+		if isWeekday(d) {
+			weekdays++
+		}
+	}
+	if gapDay.BDIndex-before.BDIndex != weekdays {
+		t.Fatalf("bd_index advanced by %d over the gap, want %d weekdays", gapDay.BDIndex-before.BDIndex, weekdays)
+	}
+	if !almostEqual(gapDay.Ruonia, 15-0.2, 1e-9) {
+		t.Fatalf("RUONIA in the gap = %v, want key 15 + spread -0.2", gapDay.Ruonia)
+	}
+	if gapDay.Source != indexPathSourceActual || gapDay.KeyRate != 15 {
+		t.Fatalf("gap day key/source = %v/%s, want actual 15", gapDay.KeyRate, gapDay.Source)
+	}
+}
