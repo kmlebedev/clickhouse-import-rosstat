@@ -59,28 +59,19 @@ func (s *bondCouponProjection) Import(ctx context.Context, conn driver.Conn) (co
 		log.Warnf("%s: v_bond_cashflow_calendar без флоатеров — прогнать moex_bond_cashflows; no-op", bondCouponProjectionTable)
 		return 0, s.publish(ctx, conn)
 	}
-	keyRate, ruonia, err := readProjectionMacro(ctx, conn, calcDate)
+	path, err := buildIndexPathFromDB(ctx, conn, calcDate)
 	if err != nil {
-		return 0, fmt.Errorf("%s: read macro: %w", bondCouponProjectionTable, err)
+		return 0, fmt.Errorf("%s: build index path: %w", bondCouponProjectionTable, err)
 	}
-	forecastRows, err := readKeyRateForecastRows(ctx, conn, calcDate)
-	if err != nil {
-		return 0, fmt.Errorf("%s: read cbr forecast: %w", bondCouponProjectionTable, err)
-	}
-	forecast := selectLatestKeyRateForecast(forecastRows, calcDate)
-	if forecast == nil {
+	if path.ForecastRelease.IsZero() {
 		log.Warnf("%s: нет доступного выпуска v_cbr_mt_forecast key_rate_avg на %s — проекции не строятся",
 			bondCouponProjectionTable, calcDate.Format(dateLayout))
 	}
-	nextMeeting, err := readNextKeyRateMeeting(ctx, conn, calcDate)
-	if err != nil {
-		return 0, fmt.Errorf("%s: read events calendar: %w", bondCouponProjectionTable, err)
-	}
+	nextMeeting := path.NextMeeting
 
 	rows := projectFloatingCoupons(couponProjectionInput{
-		CalcDate: calcDate, Bonds: bonds,
-		KeyRate: keyRate, Ruonia: ruonia,
-		Forecast: forecast, NextMeeting: nextMeeting,
+		CalcDate: calcDate, Bonds: bonds, Path: path,
+		HasForecast: !path.ForecastRelease.IsZero(), Extended: true,
 	}, updatedAt)
 
 	statuses := make(map[string]int)
@@ -123,7 +114,7 @@ func (s *bondCouponProjection) Import(ctx context.Context, conn driver.Conn) (co
 		}
 	}
 	log.Infof("%s: bonds=%d, rows=%d, statuses=%v, forecast_release=%s, next_meeting=%s",
-		bondCouponProjectionTable, len(bonds), count, statuses, formatOptionalDate(forecastReleaseDate(forecast)), formatOptionalDate(nextMeeting))
+		bondCouponProjectionTable, len(bonds), count, statuses, formatOptionalDate(path.ForecastRelease), formatOptionalDate(nextMeeting))
 	if err = s.publish(ctx, conn); err != nil {
 		return count, err
 	}
