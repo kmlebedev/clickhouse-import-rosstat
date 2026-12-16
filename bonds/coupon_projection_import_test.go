@@ -19,7 +19,7 @@ func TestBondCouponProjectionDDL(t *testing.T) {
 		"period_end Date",
 		"face_value Float64",
 		"base_index LowCardinality(String)",
-		"lag_mode LowCardinality(String)",
+		"lag_mode LowCardinality(String),\n    index_window LowCardinality(String),\n    accrual LowCardinality(String),\n    path_conflict UInt8",
 		"spread_pp Nullable(Float64)",
 		"index_avg_pct Nullable(Float64)",
 		"projected_rate_pct Nullable(Float64)",
