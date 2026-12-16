@@ -2,6 +2,13 @@ ROSSTAT_ENV ?= $(HOME)/.config/rosstat/env
 -include $(ROSSTAT_ENV)
 export
 
+# Staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra (Ansible).
+# Цели deploy-staging*, staging-precheck, deploy, upgrade-staging, grafana-provision-*,
+# grafana-deploy-staging, mcp-user-staging, mcp-auth-test оставлены заглушками с exit 1.
+# Новые команды — site.yml/verify.yml/clickhouse-upgrade.yml/mlflow-upgrade.yml/grafana-dashboards.yml
+# в rosstat-infra (ansible/README.md, docs/RUNBOOK.md).
+
+
 BINARY    := clickhouse-import-rosstat
 BUILD_DIR := build
 TARGET    := $(BUILD_DIR)/$(BINARY)
@@ -47,7 +54,7 @@ GRAFANA_TEST_URL ?= http://localhost:3000
 GRAFANA_ORG_ID   ?= 1
 GRAFANA_TOKEN    ?= $(GRAFANA_TEST_TOKEN)
 
-# Staging-стенд Grafana (make grafana-deploy-staging): доступ только через ssh-туннель на :3001 —
+# Staging-стенд Grafana (ansible/grafana-dashboards.yml в rosstat-infra): доступ только через ssh-туннель на :3001 —
 # порт 3001, чтобы не конфликтовать с локальным стендом на :3000; туннель поднимает владелец руками
 # (конвенция та же, что у make mcp-check).
 GRAFANA_STAGING_URL ?= http://localhost:3001
@@ -82,11 +89,11 @@ MCP_CHECK_PORT ?= $(CH_HTTP_PORT)
 # в kmlebedev/bi-ml-models; здесь остаётся только staging-юнит.
 MLFLOW_VERSION ?= 3.17.1
 
-# Деплой на staging (см. deploy/staging/README.md). Хост задаётся без правок Makefile.
+# Деплой на staging (см. docs/RUNBOOK.md (rosstat-infra)). Хост задаётся без правок Makefile.
 STAGING_HOST     ?= palmshell
 STAGING_BIN_DIR  ?= /root/.local/bin
 STAGING_ENV_FILE ?= /etc/clickhouse-import-rosstat.env
-# Публичный MCP (HTTPS прямо в mcp-clickhouse, см. deploy/staging/mcp_clickhouse_tls.py).
+# Публичный MCP (HTTPS прямо в mcp-clickhouse, см. ansible/roles/mcp_clickhouse/files/mcp_clickhouse_tls.py (rosstat-infra)).
 STAGING_MCP_LIB_DIR ?= /usr/local/lib/clickhouse-import-rosstat
 MCP_PUBLIC_HOST  ?= mcp.selfinvesting.ru
 MCP_PUBLIC_PORT  ?= 8443
@@ -94,11 +101,9 @@ MCP_PUBLIC_URL   := https://$(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT)
 MCP_CERT_EMAIL   ?=
 # smoke на хосте: публичное имя → loopback, чтобы проверять сертификат и имя без выхода наружу
 MCP_SMOKE_CURL   := --resolve $(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT):127.0.0.1
-STAGING_DAGU_BASE ?= deploy/staging/dagu-base.yaml
 DAGU_VERSION     ?= v2.18.2
-# Ansible-обновление ClickHouse на staging (см. deploy/staging/ansible/README.md).
+# Ansible-обновление ClickHouse на staging (см. ansible/README.md (rosstat-infra)).
 ANSIBLE_PLAYBOOK ?= ansible-playbook
-CLICKHOUSE_UPGRADE_PLAYBOOK := deploy/staging/ansible/clickhouse-upgrade.yml
 ANSIBLE_ARGS ?=
 
 # Docs-портал GitHub Pages: версия mkdocs-material общая с .github/workflows/pages.yml.
@@ -216,7 +221,7 @@ env-check:
 	done
 	@if [ -n "$$ARCHIVE_YANDEX_TOKEN" ]; then echo "OK   ARCHIVE_YANDEX_TOKEN задан"; else echo "НЕТ  ARCHIVE_YANDEX_TOKEN не задан (нужен при ARCHIVE_BACKEND=yandex)"; fi
 	@if [ -n "$$GRAFANA_TEST_TOKEN" ]; then echo "OK   GRAFANA_TEST_TOKEN задан"; else echo "НЕТ  GRAFANA_TEST_TOKEN не задан (нужен для make grafana-deploy-test: сервис-аккаунт Editor на $(GRAFANA_TEST_URL))"; fi
-	@if [ -n "$$GRAFANA_STAGING_TOKEN" ]; then echo "OK   GRAFANA_STAGING_TOKEN задан"; else echo "НЕТ  GRAFANA_STAGING_TOKEN не задан (нужен для make grafana-deploy-staging: сервис-аккаунт Editor на staging, доступ через туннель $(GRAFANA_STAGING_URL))"; fi
+	@if [ -n "$$GRAFANA_STAGING_TOKEN" ]; then echo "OK   GRAFANA_STAGING_TOKEN задан"; else echo "НЕТ  GRAFANA_STAGING_TOKEN не задан (нужен для ansible/grafana-dashboards.yml в rosstat-infra: сервис-аккаунт Editor на staging, доступ через туннель $(GRAFANA_STAGING_URL))"; fi
 	@if [ -n "$$GRAFANA_MCP_TOKEN" ]; then echo "OK   GRAFANA_MCP_TOKEN задан"; else echo "НЕТ  GRAFANA_MCP_TOKEN не задан (нужен для make grafana-mcp-check: Admin-токен; локально обычно GRAFANA_TEST_TOKEN, на staging — mcp-grafana-admin)"; fi
 
 # Локальный прогон одного импортёра или группы: make import STAT=bea / STAT=key_rate_sources
@@ -395,30 +400,26 @@ grafana-mcp-check:
 
 # Офлайн-тесты Google OAuth allowlist-провайдера (без сети и без ClickHouse).
 mcp-auth-test:
-	uv run --with mcp-clickhouse==$(MCP_VERSION) --python $(MCP_PY) python deploy/staging/rosstat_mcp_auth_test.py -v
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Проверки перед деплоем: env-файл на хосте существует, ClickHouse отвечает.
 # Секреты не читаются и не печатаются: проверяется только наличие файла.
 staging-precheck:
-	@ssh $(STAGING_HOST) 'test -f $(STAGING_ENV_FILE)' || { \
-		echo "на $(STAGING_HOST) нет $(STAGING_ENV_FILE)"; \
-		echo "создайте его из deploy/staging/clickhouse-import-rosstat.env.example (права 600)"; exit 1; }
-	@ssh $(STAGING_HOST) 'curl -sf -m 3 http://localhost:8123/ping >/dev/null' || { \
-		echo "ClickHouse на $(STAGING_HOST) не отвечает на :8123"; exit 1; }
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Бинарник импортёра: сборка, атомарная подмена, пропуск копирования при совпадении sha256.
 # Подмена через .new + mv: scp поверх работающего файла даёт Text file busy.
-deploy-staging-binary: staging-precheck build
-	@set -e; \
-	local_sum=$$(shasum -a 256 $(TARGET) | cut -d' ' -f1); \
-	remote_sum=$$(ssh $(STAGING_HOST) 'sha256sum $(STAGING_BIN_DIR)/clickhouse-import-rosstat 2>/dev/null | cut -d" " -f1' || true); \
-	if [ "$$local_sum" = "$$remote_sum" ]; then \
-		echo "бинарь не изменился ($$local_sum) — копирование пропущено"; \
-	else \
-		scp $(TARGET) $(STAGING_HOST):$(STAGING_BIN_DIR)/clickhouse-import-rosstat.new; \
-		ssh $(STAGING_HOST) 'mv $(STAGING_BIN_DIR)/clickhouse-import-rosstat.new $(STAGING_BIN_DIR)/clickhouse-import-rosstat && chmod 755 $(STAGING_BIN_DIR)/clickhouse-import-rosstat'; \
-		echo "бинарь обновлён"; \
-	fi
+deploy-staging-binary:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 deps:
 	go mod download
@@ -437,107 +438,46 @@ DAGU_URL := https://github.com/dagu-org/dagu/releases/download/$(DAGU_VERSION)/d
 # покидают хост и не попадают в git. Идемпотентно по cmp; старый файл — .bak;
 # перезапуск только активного dagu, чтобы первый deploy не начал выполнять
 # DAG-и до preflight/smoke.
-deploy-staging-dagu-base: staging-precheck
-	@ssh $(STAGING_HOST) 'install -d -m 755 /root/dagu/certs'
-	@scp -q russian_trusted_root_ca_pem.crt russian_trusted_sub_ca_pem.crt russian_trusted_sub_ca_2024_pem.crt litessl_rsa_ca_2025.pem $(STAGING_HOST):/root/dagu/certs/
-	@scp -q $(STAGING_DAGU_BASE) $(STAGING_HOST):/tmp/dagu-base.template.yaml
-	@scp -q deploy/staging/render-dagu-base.py $(STAGING_HOST):/tmp/render-dagu-base.py
-	@ssh $(STAGING_HOST) 'set -e; \
-		python3 /tmp/render-dagu-base.py /tmp/dagu-base.template.yaml $(STAGING_ENV_FILE) /root/.config/dagu/base.yaml.new; \
-		if cmp -s /root/.config/dagu/base.yaml.new /root/.config/dagu/base.yaml; then \
-			rm -f /root/.config/dagu/base.yaml.new /tmp/dagu-base.template.yaml /tmp/render-dagu-base.py; \
-			echo "OK   base.yaml актуален"; \
-		else \
-			test -f /root/.config/dagu/base.yaml && cp -a /root/.config/dagu/base.yaml /root/.config/dagu/base.yaml.bak || true; \
-			install -o root -g root -m 600 /root/.config/dagu/base.yaml.new /root/.config/dagu/base.yaml; \
-			rm -f /root/.config/dagu/base.yaml.new /tmp/dagu-base.template.yaml /tmp/render-dagu-base.py; \
-			if systemctl is-active --quiet dagu; then systemctl restart dagu; echo "base.yaml установлен, dagu перезапущен"; \
-			else echo "base.yaml установлен (dagu ещё не запущен)"; fi; \
-		fi'
+deploy-staging-dagu-base:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # dagu: скачать релизный tarball, подменить бинарник, поставить юнит. Идемпотентно по версии.
-# Старый бинарник сохраняется в .bak — им пользуется откат (см. deploy/staging/README.md).
-deploy-staging-dagu: staging-precheck
-	@set -e; \
-	want=$$(echo $(DAGU_VERSION) | sed 's/^v//'); \
-	have=$$(ssh $(STAGING_HOST) '$(STAGING_BIN_DIR)/dagu version 2>/dev/null' | head -1 || true); \
-	restart=0; \
-	if [ "$$have" = "$$want" ]; then \
-		echo "dagu $$have уже установлен"; \
-	else \
-		curl -fsSL -o /tmp/dagu_$(DAGU_VERSION).tar.gz '$(DAGU_URL)'; \
-		tar xzf /tmp/dagu_$(DAGU_VERSION).tar.gz -C /tmp dagu; \
-		scp /tmp/dagu $(STAGING_HOST):$(STAGING_BIN_DIR)/dagu.new; \
-		ssh $(STAGING_HOST) 'test -f $(STAGING_BIN_DIR)/dagu && cp $(STAGING_BIN_DIR)/dagu $(STAGING_BIN_DIR)/dagu.bak || true; mv $(STAGING_BIN_DIR)/dagu.new $(STAGING_BIN_DIR)/dagu; chmod 755 $(STAGING_BIN_DIR)/dagu'; \
-		echo "dagu обновлён до $(DAGU_VERSION)"; \
-		restart=1; \
-	fi; \
-	if [ "$$restart" = "1" ] && ssh $(STAGING_HOST) 'systemctl is-active --quiet dagu'; then \
-		ssh $(STAGING_HOST) 'systemctl restart dagu'; \
-		echo "dagu перезапущен на новой версии"; \
-	fi
-	scp deploy/staging/dagu.service $(STAGING_HOST):/etc/systemd/system/dagu.service
-	ssh $(STAGING_HOST) 'systemctl daemon-reload'
-	@$(MAKE) deploy-staging-dagu-base --no-print-directory
+# Старый бинарник сохраняется в .bak — им пользуется откат (см. docs/RUNBOOK.md (rosstat-infra)).
+deploy-staging-dagu:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # mcp-clickhouse: юнит, OAuth allowlist-провайдер + прогрев кэша uv.
 # Отдельного «скачивания» нет: uv разрешает пакет по пину MCP_VERSION.
-deploy-staging-mcp: staging-precheck
-	ssh $(STAGING_HOST) 'install -d -m 755 $(STAGING_MCP_LIB_DIR)'
-	scp deploy/staging/mcp_clickhouse_tls.py $(STAGING_HOST):$(STAGING_MCP_LIB_DIR)/mcp_clickhouse_tls.py
-	scp deploy/staging/rosstat_mcp_auth.py $(STAGING_HOST):$(STAGING_MCP_LIB_DIR)/rosstat_mcp_auth.py
-	scp deploy/staging/mcp-clickhouse.service $(STAGING_HOST):/etc/systemd/system/mcp-clickhouse.service
-	@ssh $(STAGING_HOST) 'test -f /etc/letsencrypt/live/$(MCP_PUBLIC_HOST)/fullchain.pem && echo "OK   сертификат $(MCP_PUBLIC_HOST) на месте"' || { echo "FAIL нет сертификата $(MCP_PUBLIC_HOST): make deploy-staging-mcp-cert"; exit 1; }
-	@ssh $(STAGING_HOST) 'grep -q "^CLICKHOUSE_MCP_ALLOWED_HOSTS=.*$(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT)" $(STAGING_ENV_FILE) && echo "OK   CLICKHOUSE_MCP_ALLOWED_HOSTS содержит $(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT)"' || { echo "FAIL в $(STAGING_ENV_FILE) нет $(MCP_PUBLIC_HOST):$(MCP_PUBLIC_PORT) в CLICKHOUSE_MCP_ALLOWED_HOSTS (см. env.example)"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		missing=""; \
-		for v in FASTMCP_SERVER_AUTH FASTMCP_SERVER_AUTH_GOOGLE_CLIENT_ID FASTMCP_SERVER_AUTH_GOOGLE_CLIENT_SECRET FASTMCP_SERVER_AUTH_GOOGLE_BASE_URL FASTMCP_SERVER_AUTH_GOOGLE_JWT_SIGNING_KEY ROSSTAT_MCP_ALLOWED_GOOGLE_EMAILS CLICKHOUSE_MCP_ALLOWED_ORIGINS; do \
-			eval "val=\$$v"; [ -n "$$val" ] || missing="$$missing $$v"; \
-		done; \
-		[ -z "$$missing" ] && echo "OK   OAuth-переменные заданы" || { echo "FAIL не заданы:$$missing — mcp-clickhouse не стартует в OAuth-режиме"; exit 1; }'
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ "$$FASTMCP_SERVER_AUTH" = "rosstat_mcp_auth.RosstatGoogleProvider" ] && echo "OK   FASTMCP_SERVER_AUTH = RosstatGoogleProvider" || { echo "FAIL FASTMCP_SERVER_AUTH должен быть rosstat_mcp_auth.RosstatGoogleProvider"; exit 1; }'
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ -z "$$CLICKHOUSE_MCP_AUTH_TOKEN" ] && echo "OK   legacy CLICKHOUSE_MCP_AUTH_TOKEN не задан" || { echo "FAIL CLICKHOUSE_MCP_AUTH_TOKEN всё ещё задан — OAuth и static bearer взаимоисключающие"; exit 1; }'
-	ssh $(STAGING_HOST) 'systemctl daemon-reload'
-	@echo "прогрев кэша uv (скачивание mcp-clickhouse==$(MCP_VERSION))..."
-	@ssh $(STAGING_HOST) '$(STAGING_BIN_DIR)/uv tool run --from mcp-clickhouse==$(MCP_VERSION) python -c "pass" >/dev/null 2>&1 || true'
+deploy-staging-mcp:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Grafana MCP: loopback-юнит (127.0.0.1:$(GRAFANA_MCP_PORT)), обёртка с токеном и прогрев кэша uv.
 # Версия в юните обязана совпадать с GRAFANA_MCP_VERSION: расхождение — ошибка деплоя (grep ниже),
 # иначе сервис молча поднялся бы на другой версии, чем Makefile/инструкция отката.
-deploy-staging-mcp-grafana: staging-precheck
-	@grep -qF "GRAFANA_MCP_VERSION=$(GRAFANA_MCP_VERSION)" deploy/staging/mcp-grafana.service || { \
-		echo "deploy/staging/mcp-grafana.service: нет GRAFANA_MCP_VERSION=$(GRAFANA_MCP_VERSION)"; \
-		echo "обновите версию в юните (она обязана совпадать с GRAFANA_MCP_VERSION) и повторите"; exit 1; }
-	@grep -qF "GRAFANA_MCP_ADDRESS=127.0.0.1:$(GRAFANA_MCP_PORT)" deploy/staging/mcp-grafana.service || { \
-		echo "deploy/staging/mcp-grafana.service: адрес не 127.0.0.1:$(GRAFANA_MCP_PORT)"; exit 1; }
-	@grep -qE "GRAFANA_MCP_ALLOWED_HOSTS=.*:$(GRAFANA_MCP_TUNNEL_PORT)" deploy/staging/mcp-grafana.service || { \
-		echo "deploy/staging/mcp-grafana.service: в GRAFANA_MCP_ALLOWED_HOSTS нет :$(GRAFANA_MCP_TUNNEL_PORT) (порт туннеля)"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ -n "$$GRAFANA_MCP_TOKEN" ] && echo "OK   GRAFANA_MCP_TOKEN задан" || { echo "FAIL в $(STAGING_ENV_FILE) не задан GRAFANA_MCP_TOKEN (Admin-токен mcp-grafana-admin, см. env.example)"; exit 1; }'
-	@ssh $(STAGING_HOST) 'curl -sf -m 3 http://127.0.0.1:3000/api/health >/dev/null && echo "OK   Grafana на 127.0.0.1:3000 отвечает"' || { echo "FAIL Grafana на $(STAGING_HOST):127.0.0.1:3000 не отвечает"; exit 1; }
-	ssh $(STAGING_HOST) 'install -d -m 755 $(STAGING_MCP_LIB_DIR)'
-	scp deploy/staging/mcp_grafana_launch.sh $(STAGING_HOST):$(STAGING_MCP_LIB_DIR)/mcp_grafana_launch.sh
-	ssh $(STAGING_HOST) 'chmod 755 $(STAGING_MCP_LIB_DIR)/mcp_grafana_launch.sh'
-	scp deploy/staging/mcp-grafana.service $(STAGING_HOST):/etc/systemd/system/mcp-grafana.service
-	ssh $(STAGING_HOST) 'systemctl daemon-reload'
-	@echo "прогрев кэша uv (скачивание mcp-grafana==$(GRAFANA_MCP_VERSION))..."
-	@ssh $(STAGING_HOST) '$(STAGING_BIN_DIR)/uv tool run --python $(MCP_PY) --from mcp-grafana==$(GRAFANA_MCP_VERSION) mcp-grafana --help >/dev/null 2>&1 || true'
+deploy-staging-mcp-grafana:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # MLflow: юнит + каталоги состояния + прогрев кэша uv. Версия в юните обязана совпадать
 # с MLFLOW_VERSION: расхождение — ошибка деплоя (grep ниже), иначе сервис молча
 # поднялся бы на другой версии, чем Makefile/бэкап-инструкция.
 # Прогрев не роняет деплой: пакет всё равно разрешится при старте сервиса.
-deploy-staging-mlflow: staging-precheck
-	@grep -qF "mlflow==$(MLFLOW_VERSION)" deploy/staging/mlflow.service || { \
-		echo "deploy/staging/mlflow.service: ExecStart не содержит mlflow==$(MLFLOW_VERSION)"; \
-		echo "обновите версию в юните (она обязана совпадать с MLFLOW_VERSION) и повторите"; exit 1; }
-	scp deploy/staging/mlflow.service $(STAGING_HOST):/etc/systemd/system/mlflow.service
-	ssh $(STAGING_HOST) 'systemctl daemon-reload'
-	ssh $(STAGING_HOST) 'install -d -m 755 /var/lib/mlflow /var/lib/mlflow/artifacts'
-	@echo "прогрев кэша uv (скачивание mlflow==$(MLFLOW_VERSION))..."
-	@ssh $(STAGING_HOST) '$(STAGING_BIN_DIR)/uv run --with mlflow==$(MLFLOW_VERSION) --python 3.12 python -c "pass" >/dev/null 2>&1 || true'
+deploy-staging-mlflow:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Данные-артефакты DCF/датапаков и выгрузки WGC: без них падают databook_polyus,
 # databook_ugk и wgc_cb_reserves (импортёры читают относительный путь polyus/data/...,
@@ -545,194 +485,93 @@ deploy-staging-mlflow: staging-precheck
 # Копируются в оба возможных рабочих каталога: CLI-прогон из /root и DAG-и dagu,
 # которым /root/dagu задан полем working_dir (dagu/financial.yaml, dagu/wgc.yaml): без него dagu
 # запускает шаги в каталоге прогона dag-run-work/<dag>/<id>, а не в WorkingDirectory сервиса.
-deploy-staging-data: staging-precheck
-	@ssh $(STAGING_HOST) 'install -d -m 755 /root/polyus/data /root/financial/data /root/dagu/polyus/data /root/dagu/financial/data /root/dagu/wgc/data'
-	@scp -q polyus/data/polyus_datapack_fy2025_new.xlsx $(STAGING_HOST):/root/polyus/data/
-	@scp -q 'financial/data/ЮГК_databook_2024.xlsx' $(STAGING_HOST):/root/financial/data/
-	@ssh $(STAGING_HOST) 'cp /root/polyus/data/polyus_datapack_fy2025_new.xlsx /root/dagu/polyus/data/ && cp "/root/financial/data/ЮГК_databook_2024.xlsx" "/root/dagu/financial/data/" && echo "OK   датапаки Polyus/ЮГК на месте"'
-	# wgc/data в .gitignore: в чистом CI выгрузок нет — деплой не роняем, но предупреждаем,
-	# что DAG wgc с WGC_REQUIRE_DATA=1 упадёт, пока выгрузки ЦБ не положены на хост.
-	# Перед копированием старые CB-маски на хосте удаляются, только если локальный wgc/data
-	# содержит хотя бы одну CB-выгрузку (Changes_* или holdings_*): иначе старый файл
-	# удовлетворял бы проверке после копирования и давал ложный OK при неполном наборе.
-	# ETF-фолбэк (ETF_Flows_*.xlsx) не трогается: локальный wgc/data может его не содержать;
-	# в наборе только с ETF host-resident CB остаются, и OK отражает состояние хоста.
-	# scp -p сохраняет mtime источника — по нему findLatestFile выбирает свежайшую выгрузку
-	# при разных mtime. Остаточный риск (pre-existing, здесь не чинится): при равных mtime
-	# tie-break идёт по имени, а «Oct2026» лексикографически больше «Nov2026» — выбранной
-	# может остаться не та.
-	@if [ -d wgc/data ] && ls wgc/data/*.xlsx >/dev/null 2>&1; then \
-		if ls wgc/data/Changes_latest_as_of_*.xlsx >/dev/null 2>&1 || ls wgc/data/World_official_gold_holdings_as_of_*.xlsx >/dev/null 2>&1; then \
-			ssh $(STAGING_HOST) 'rm -f /root/dagu/wgc/data/Changes_latest_as_of_*.xlsx /root/dagu/wgc/data/World_official_gold_holdings_as_of_*.xlsx' || exit 1; \
-		fi; \
-		scp -p -q wgc/data/*.xlsx $(STAGING_HOST):/root/dagu/wgc/data/ && \
-		ssh $(STAGING_HOST) 'missing=""; \
-			ls /root/dagu/wgc/data/Changes_latest_as_of_*.xlsx >/dev/null 2>&1 || missing="$$missing Changes_latest_as_of_*.xlsx"; \
-			ls /root/dagu/wgc/data/World_official_gold_holdings_as_of_*.xlsx >/dev/null 2>&1 || missing="$$missing World_official_gold_holdings_as_of_*.xlsx"; \
-			if [ -n "$$missing" ]; then \
-				echo "WARN в /root/dagu/wgc/data неполный набор выгрузок ЦБ — отсутствуют:$$missing; DAG wgc с WGC_REQUIRE_DATA=1 упадёт"; \
-			else \
-				echo "OK   WGC-выгрузки на месте"; \
-			fi'; \
-	 else \
-		echo "WARN в wgc/data нет xlsx — выгрузки WGC не скопированы; DAG wgc с WGC_REQUIRE_DATA=1 упадёт, пока файлы не положены"; \
-	 fi
+deploy-staging-data:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
-# Алиас: единственный стенд проекта — staging (см. deploy/staging/README.md).
-deploy: deploy-staging
+# Алиас: единственный стенд проекта — staging (см. docs/RUNBOOK.md (rosstat-infra)).
+deploy:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Полный деплой: бинарь → dagu → mcp-clickhouse → mcp-grafana → mlflow → DAG'и → проверка ДО включения → включение → smoke.
 #
 # Порядок критичен. Сервисы включаются последними: dagu после `enable --now` немедленно
 # начинает выполнять DAG'и по расписанию, поэтому сначала проверяется, что бинарь и
 # DAG-файлы на месте (deploy-staging-preflight), и только потом сервисы запускаются.
-deploy-staging: deploy-staging-binary deploy-staging-dagu deploy-staging-data deploy-staging-mcp deploy-staging-mcp-grafana deploy-staging-mlflow
-	ssh $(STAGING_HOST) 'install -d -m 755 /root/dagu'
-	scp dagu/*.yaml $(STAGING_HOST):/root/dagu/
-	# scp копирует, но не удаляет: снятый с репозитория DAG остался бы на хосте и продолжил бы
-	# выполняться по своему расписанию параллельно новой цепочке (первым удалён dagu/surveys.yaml —
-	# cbr_mp_survey переехал 13-м шагом в цепочку dagu/cbr.yaml 09:17 МСК, а старый файл запускал бы
-	# его в 09:47). Список пополнять при каждом удалении DAG из dagu/, иначе прунинг неполон.
-	ssh $(STAGING_HOST) 'rm -f /root/dagu/surveys.yaml'
-	@$(MAKE) deploy-staging-preflight --no-print-directory
-	ssh $(STAGING_HOST) 'systemctl enable --now dagu mcp-clickhouse mcp-grafana mlflow'
-	@$(MAKE) deploy-staging-smoke --no-print-directory || { \
-		echo ""; \
-		echo "Сервисы оставлены ВКЛЮЧЁННЫМИ, а dagu выполняет DAG-и по расписанию."; \
-		echo "Чтобы остановить: ssh $(STAGING_HOST) 'systemctl disable --now dagu mcp-clickhouse mcp-grafana mlflow'"; \
-		echo "После исправления повторите: make deploy-staging"; exit 1; }
-	@echo "Готово. Далее: make mcp-user-staging (если kimi_reader ещё не создан); проверка Grafana MCP — make grafana-mcp-check (локально) или GRAFANA_MCP_URL=http://localhost:8001/mcp после туннеля."
+deploy-staging:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Проверки ДО включения сервисов: бинарь исполняем, DAG-файлы на месте, OAuth-переменные непусты.
 # Сервисы ещё не запущены, поэтому их проверяет deploy-staging-smoke.
 # Значения переменных не печатаются: проверяется только непустота.
 deploy-staging-preflight:
-	@ssh $(STAGING_HOST) 'test -x $(STAGING_BIN_DIR)/clickhouse-import-rosstat && echo "OK   бинарь импортёра исполняем"' || { echo "FAIL бинарь отсутствует или не исполняем"; exit 1; }
-	@ssh $(STAGING_HOST) 'test -x $(STAGING_BIN_DIR)/dagu && echo "OK   dagu исполняем"' || { echo "FAIL dagu отсутствует или не исполняем"; exit 1; }
-	@ssh $(STAGING_HOST) 'test -f /root/dagu/cbr.yaml && echo "OK   DAG-файлы на месте"' || { echo "FAIL /root/dagu/cbr.yaml отсутствует"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		missing=""; \
-		for v in FASTMCP_SERVER_AUTH FASTMCP_SERVER_AUTH_GOOGLE_CLIENT_ID FASTMCP_SERVER_AUTH_GOOGLE_CLIENT_SECRET FASTMCP_SERVER_AUTH_GOOGLE_BASE_URL FASTMCP_SERVER_AUTH_GOOGLE_JWT_SIGNING_KEY ROSSTAT_MCP_ALLOWED_GOOGLE_EMAILS CLICKHOUSE_MCP_ALLOWED_ORIGINS; do \
-			eval "val=\$$v"; [ -n "$$val" ] || missing="$$missing $$v"; \
-		done; \
-		[ -z "$$missing" ] && echo "OK   OAuth-переменные заданы" || { echo "FAIL не заданы:$$missing — mcp-clickhouse не стартует в OAuth-режиме"; exit 1; }'
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ "$$FASTMCP_SERVER_AUTH" = "rosstat_mcp_auth.RosstatGoogleProvider" ] && echo "OK   FASTMCP_SERVER_AUTH = RosstatGoogleProvider" || { echo "FAIL FASTMCP_SERVER_AUTH должен быть rosstat_mcp_auth.RosstatGoogleProvider"; exit 1; }'
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ -z "$$CLICKHOUSE_MCP_AUTH_TOKEN" ] && echo "OK   legacy CLICKHOUSE_MCP_AUTH_TOKEN не задан" || { echo "FAIL CLICKHOUSE_MCP_AUTH_TOKEN всё ещё задан — OAuth и static bearer взаимоисключающие"; exit 1; }'
-	@ssh $(STAGING_HOST) 'test -f /etc/systemd/system/mcp-grafana.service && echo "OK   юнит mcp-grafana на месте"' || { echo "FAIL /etc/systemd/system/mcp-grafana.service отсутствует"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		[ -n "$$GRAFANA_MCP_TOKEN" ] && echo "OK   GRAFANA_MCP_TOKEN задан" || { echo "FAIL не задан GRAFANA_MCP_TOKEN — mcp-grafana не стартует"; exit 1; }'
-	@ssh $(STAGING_HOST) 'curl -sf -m 3 http://127.0.0.1:3000/api/health >/dev/null && echo "OK   Grafana отвечает"' || { echo "FAIL Grafana на $(STAGING_HOST):127.0.0.1:3000 не отвечает"; exit 1; }
-	@ssh $(STAGING_HOST) 'grep -q "ROSSTAT_IMPORT_BIN" /root/.config/dagu/base.yaml && echo "OK   base.yaml задаёт ROSSTAT_IMPORT_BIN"' || { echo "FAIL base.yaml не задаёт ROSSTAT_IMPORT_BIN — шаги dagu выполнят пустую команду"; exit 1; }
-	@ssh $(STAGING_HOST) 'test -f /root/dagu/certs/russian_trusted_root_ca_pem.crt && test -f /root/dagu/certs/litessl_rsa_ca_2025.pem && echo "OK   сертификаты РФ и LiteSSL на месте"' || { echo "FAIL нет сертификатов в /root/dagu/certs — rosstat.gov.ru/sberindex.ru упадут на x509"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		missing=""; \
-		for v in SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASSWORD MAIL_FROM MAIL_TO; do \
-			eval "val=\$$v"; [ -n "$$val" ] || missing="$$missing $$v"; \
-		done; \
-		[ -z "$$missing" ] && echo "OK   SMTP-переменные заданы" || { echo "FAIL не заданы:$$missing — письма dagu не уйдут на шлюз CMC"; exit 1; }'
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Сертификат Let's Encrypt для публичного MCP (HTTP-01, certbot standalone).
 # Требует проброса внешнего :80 на хост — и для выпуска, и для продления (certbot.timer).
 # deploy-hook перезапускает mcp-clickhouse после каждого продления.
-deploy-staging-mcp-cert: staging-precheck
-	@test -n "$(MCP_CERT_EMAIL)" || { echo "задайте MCP_CERT_EMAIL (уведомления Let's Encrypt о сроке)"; exit 1; }
-	# apt-get update не фатален: сторонние репозитории хоста (grafana и др.) бывают недоступны,
-	# а certbot ставится из основного репозитория Ubuntu.
-	ssh $(STAGING_HOST) 'command -v certbot >/dev/null || { apt-get update -qq || true; apt-get install -y -qq certbot; }'
-	ssh $(STAGING_HOST) 'certbot certonly --standalone --non-interactive --agree-tos -m $(MCP_CERT_EMAIL) \
-		-d $(MCP_PUBLIC_HOST) --keep-until-expiring \
-		--deploy-hook "systemctl try-restart mcp-clickhouse"'
-	ssh $(STAGING_HOST) 'systemctl enable --now certbot.timer && certbot certificates -d $(MCP_PUBLIC_HOST) | grep -E "Expiry|Certificate Path"'
+deploy-staging-mcp-cert:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Smoke после включения сервисов. Токен читается на хосте и не выводится.
 deploy-staging-smoke:
-	@echo "--- smoke: dagu ---"
-	@ssh $(STAGING_HOST) 'systemctl is-active --quiet dagu && curl -sf -m 5 -o /dev/null http://127.0.0.1:8080/ && echo "OK   dagu отвечает"' || { echo "FAIL dagu: journalctl -u dagu -n 50"; exit 1; }
-	@echo "--- smoke: dagu видит окружение шага ---"
-	@scp -q deploy/staging/dagu-env-smoke.yaml $(STAGING_HOST):/tmp/dagu-env-smoke.yaml
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; cd /root; \
-		$(STAGING_BIN_DIR)/dagu start /tmp/dagu-env-smoke.yaml >/tmp/dagu-env-smoke.log 2>&1; rc=$$?; \
-		grep -q "ENV_OK" /tmp/dagu-env-smoke.log && echo "OK   dagu видит ROSSTAT_IMPORT_BIN и CLICKHOUSE_URL" || { echo "FAIL env-smoke: шаг не увидел окружение"; cat /tmp/dagu-env-smoke.log; rc=1; }; \
-		rm -f /tmp/dagu-env-smoke.yaml /tmp/dagu-env-smoke.log; exit $$rc'
-	@echo "--- smoke: mcp-clickhouse /health ---"
-	@ssh $(STAGING_HOST) 'systemctl is-active --quiet mcp-clickhouse && curl -sf -m 5 -o /dev/null $(MCP_SMOKE_CURL) $(MCP_PUBLIC_URL)/health && echo "OK   MCP /health = 200 по HTTPS, сертификат валиден для $(MCP_PUBLIC_HOST)"' || { \
-		echo "FAIL mcp-clickhouse /health — сервис не отвечает или не видит ClickHouse."; \
-		echo "  Частая причина на первом развёртывании: пользователь kimi_reader ещё не создан."; \
-		echo "  Проверьте: systemctl status mcp-clickhouse; journalctl -u mcp-clickhouse -n 50"; \
-		echo "  Создать пользователя: make mcp-user-staging"; exit 1; }
-	@echo "--- smoke: MCP требует OAuth ---"
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; \
-		headers=$$(mktemp); \
-		code=$$(curl -sS -D "$$headers" -o /dev/null -w "%{http_code}" $(MCP_SMOKE_CURL) -X POST $(MCP_PUBLIC_URL)/mcp -H "Content-Type: application/json" -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}"); \
-		[ "$$code" = "401" ] && echo "OK   без токена → 401" || { echo "FAIL без токена получен $$code, ожидался 401"; rm -f "$$headers"; exit 1; }; \
-		grep -qi "^www-authenticate:.*resource_metadata" "$$headers" && echo "OK   WWW-Authenticate указывает resource_metadata" || { echo "FAIL в WWW-Authenticate нет resource_metadata"; cat "$$headers"; rm -f "$$headers"; exit 1; }; \
-		rm -f "$$headers"'
-	@echo "--- smoke: OAuth metadata ---"
-	@ssh $(STAGING_HOST) 'for p in .well-known/oauth-protected-resource .well-known/oauth-authorization-server; do \
-		code=$$(curl -s -o /dev/null -w "%{http_code}" $(MCP_SMOKE_CURL) "$(MCP_PUBLIC_URL)/$$p"); \
-		[ "$$code" = "200" ] && echo "OK   $$p = 200" || { echo "FAIL $$p = $$code"; exit 1; }; \
-	done'
-	@echo "NOTE полный OAuth-вход проверяется вручную в браузере (Google allowlist)"
-	@echo "--- smoke: mcp-grafana /healthz ---"
-	@ssh $(STAGING_HOST) 'systemctl is-active --quiet mcp-grafana && curl -sf -m 5 -o /dev/null http://127.0.0.1:$(GRAFANA_MCP_PORT)/healthz && echo "OK   mcp-grafana /healthz = 200 (loopback :$(GRAFANA_MCP_PORT))"' || { echo "FAIL mcp-grafana: systemctl status mcp-grafana; journalctl -u mcp-grafana -n 50"; exit 1; }
-	@echo "--- smoke: mlflow /health ---"
-	@ssh $(STAGING_HOST) 'systemctl is-active --quiet mlflow || { \
-		echo "FAIL mlflow не запущен: systemctl status mlflow; journalctl -u mlflow -n 50"; exit 1; }; \
-		code=000; \
-		for i in $$(seq 1 10); do \
-			code=$$(curl -s -o /dev/null -w "%{http_code}" -m 5 http://127.0.0.1:5000/health); \
-			[ "$$code" = "200" ] && { echo "OK   MLflow /health = 200"; exit 0; }; \
-			sleep 2; \
-		done; \
-		echo "FAIL mlflow /health: последний ответ HTTP $$code после 10 попыток — смотрите journalctl -u mlflow -n 50"; exit 1'
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Контролируемое падение DAG: проверка письма на шлюз CMC (email→SMS).
 # В deploy не входит: запускается вручную после заполнения SMTP_* в env-файле.
-deploy-staging-notify-test: staging-precheck
-	@scp -q deploy/staging/dagu-notify-test.yaml $(STAGING_HOST):/tmp/dagu-notify-test.yaml
-	@ssh $(STAGING_HOST) 'set -a; . $(STAGING_ENV_FILE); set +a; cd /root; \
-		$(STAGING_BIN_DIR)/dagu start /tmp/dagu-notify-test.yaml >/tmp/dagu-notify-test.log 2>&1; rc=$$?; \
-		rm -f /tmp/dagu-notify-test.yaml; \
-		if [ $$rc -eq 0 ]; then echo "FAIL тестовый DAG не упал — проверка письма недействительна"; cat /tmp/dagu-notify-test.log; exit 1; fi; \
-		echo "OK   тестовый DAG упал (код $$rc); проверьте письмо [DAGU palmshell] на MAIL_TO (CMC→SMS)"; \
-		rm -f /tmp/dagu-notify-test.log'
+deploy-staging-notify-test:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Обновление ТОЛЬКО dagu, mcp-clickhouse, mcp-grafana и mlflow до версий из репозитория.
 # apt upgrade сюда НЕ входит: ClickHouse (данные) и Grafana обновляются вручную.
 #
 # ⚠️ MLflow: этот таргет только копирует юнит и перезапускает сервис. Обновление
 # ВЕРСИИ MLflow обязано идти документированной последовательностью
-# stop → `mlflow db upgrade` → start (deploy/staging/README.md, «MLflow на staging»):
+# stop → `mlflow db upgrade` → start (docs/RUNBOOK.md (rosstat-infra), «MLflow на staging»):
 # новая версия на непромигрированной SQLite не поднимется, а `db upgrade` под живым
 # сервером трогает БД, которой владеет процесс (SQLite — один писатель).
 # Обновление ClickHouse на staging через Ansible: офлайн-бэкап данных, точные версии пакетов,
-# автоматический откат при ошибке (подробности — deploy/staging/ansible/README.md).
-deploy-staging-clickhouse: staging-precheck
-	@command -v $(ANSIBLE_PLAYBOOK) >/dev/null 2>&1 || { \
-		echo "нет $(ANSIBLE_PLAYBOOK); задайте ANSIBLE_PLAYBOOK=/path/to/ansible-playbook"; exit 1; }
-	ANSIBLE_CONFIG=deploy/staging/ansible/ansible.cfg $(ANSIBLE_PLAYBOOK) \
-		-i deploy/staging/ansible/inventory.yml $(CLICKHOUSE_UPGRADE_PLAYBOOK) \
-		-e ansible_host=$(STAGING_HOST) $(ANSIBLE_ARGS)
+# автоматический откат при ошибке (подробности — ansible/README.md (rosstat-infra)).
+deploy-staging-clickhouse:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
-upgrade-staging: deploy-staging-dagu deploy-staging-mcp deploy-staging-mcp-grafana deploy-staging-mlflow
-	@echo "⚠️  MLflow: смена версии — только stop → mlflow db upgrade → start (deploy/staging/README.md); upgrade-staging версию не мигрирует"
-	ssh $(STAGING_HOST) 'systemctl restart dagu mcp-clickhouse mcp-grafana mlflow'
-	@echo "сервисы перезапущены на версиях: dagu $(DAGU_VERSION), mcp-clickhouse $(MCP_VERSION), mcp-grafana $(GRAFANA_MCP_VERSION), mlflow $(MLFLOW_VERSION)"
-	@$(MAKE) deploy-staging-smoke --no-print-directory
+upgrade-staging:
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Создание kimi_reader на staging. Пароль исполнителя (default) и пароль создаваемого
 # пользователя (kimi_reader) — разные сущности, поэтому две переменные.
 # Секреты идут через stdin ssh (не через argv): аргументы видны в ps на обеих машинах.
 mcp-user-staging:
-	@test -n "$$CLICKHOUSE_PASSWORD" || { echo "задайте CLICKHOUSE_PASSWORD (пароль kimi_reader)"; exit 1; }
-	@test -n "$$CH_SETUP_PASSWORD" || { echo "задайте CH_SETUP_PASSWORD (пароль пользователя default на $(STAGING_HOST))"; exit 1; }
-	scp scripts/mcp_setup_user.py $(STAGING_HOST):/tmp/mcp_setup_user.py
-	scp sql/mcp_kimi_reader.sql $(STAGING_HOST):/tmp/mcp_kimi_reader.sql
-	printf '%s\n%s\n' "$$CLICKHOUSE_PASSWORD" "$$CH_SETUP_PASSWORD" | ssh $(STAGING_HOST) 'read -r kimi_pass; read -r setup_pass; \
-		CH_SETUP_SQL=/tmp/mcp_kimi_reader.sql CH_SETUP_URL=http://localhost:8123/ CH_SETUP_USER=default \
-		CLICKHOUSE_PASSWORD="$$kimi_pass" CH_SETUP_PASSWORD="$$setup_pass" python3 /tmp/mcp_setup_user.py'
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Дашборды Grafana как код: отдельный Go-модуль grafana/ (SDK не тянется в ETL-бинарь).
 # Артефакты dashboard/<uid>.json для всех дашбордов ($(DASHBOARDS)) коммитятся; генерация
@@ -909,30 +748,13 @@ grafana-test-token:
 # у дашбордов). Поэтому новый/изменённый файл датасорса сам по себе не активируется: нужен admin-reload
 # (POST /api/admin/provisioning/datasources/reload) или перезапуск Grafana — руками владельца; наша цель
 # Grafana не рестартует. Цель вызывается из grafana-deploy-staging, но запускается и отдельно.
-GRAFANA_DATASOURCE_TMPL   ?= deploy/staging/grafana-datasource.yaml
 GRAFANA_DATASOURCE_REMOTE ?= /etc/grafana/provisioning/datasources/clickhouse.yaml
 GRAFANA_DATASOURCE_TMP    ?= /tmp/grafana-datasource.staging.yaml
 grafana-provision-staging:
-	@test -f "$(GRAFANA_DATASOURCE_TMPL)" || { echo "нет шаблона $(GRAFANA_DATASOURCE_TMPL)"; exit 1; }
-	@scp -q "$(GRAFANA_DATASOURCE_TMPL)" "$(STAGING_HOST):$(GRAFANA_DATASOURCE_TMP)" || { echo "scp: шаблон не доехал до $(STAGING_HOST)"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -eu; \
-		trap "rm -f $(GRAFANA_DATASOURCE_TMP) $(GRAFANA_DATASOURCE_TMP).rendered" EXIT; \
-		[ -f $(STAGING_ENV_FILE) ] || { echo "НЕТ  $(STAGING_ENV_FILE) не найден на $(STAGING_HOST)"; exit 1; }; \
-		set -a; . $(STAGING_ENV_FILE); set +a; \
-		test -n "$${CLICKHOUSE_PASSWORD:-}" || { echo "НЕТ  CLICKHOUSE_PASSWORD не задан в $(STAGING_ENV_FILE)"; exit 1; }; \
-		install -m 600 /dev/null "$(GRAFANA_DATASOURCE_TMP).rendered"; \
-		CLICKHOUSE_PASSWORD="$${CLICKHOUSE_PASSWORD:-}" python3 -c "import os, sys; BS = chr(92); DQ = chr(34); pw = os.environ[\"CLICKHOUSE_PASSWORD\"]; bad = [c for c in pw if ord(c) < 32 or ord(c) == 127]; bad and sys.exit(\"пароль содержит управляющий символ 0x%02x — в YAML его подставить нельзя (перевод строки/таб?)\" % ord(bad[0])); src = open(sys.argv[1], encoding=\"utf-8\").read(); \"__CLICKHOUSE_PASSWORD__\" in src or sys.exit(\"в шаблоне нет плейсхолдера __CLICKHOUSE_PASSWORD__\"); open(sys.argv[2], \"w\", encoding=\"utf-8\").write(src.replace(\"__CLICKHOUSE_PASSWORD__\", pw.replace(BS, BS + BS).replace(DQ, BS + DQ)))" "$(GRAFANA_DATASOURCE_TMP)" "$(GRAFANA_DATASOURCE_TMP).rendered"; \
-		CLICKHOUSE_PASSWORD="$${CLICKHOUSE_PASSWORD:-}" python3 -c "import json, os, sys; DQ = chr(34); pw = os.environ[\"CLICKHOUSE_PASSWORD\"]; lines = [l for l in open(sys.argv[1], encoding=\"utf-8\").read().splitlines() if \"password:\" in l]; (len(lines) == 1 and json.loads(DQ + lines[0].split(\":\", 1)[1].strip()[1:-1] + DQ) == pw) or sys.exit(\"round-trip пароля не сошёлся: YAML-скаляр собрался бы неверно\")" "$(GRAFANA_DATASOURCE_TMP).rendered"; \
-		target="$(GRAFANA_DATASOURCE_REMOTE)"; \
-		if [ -f "$$target" ] && [ "$$(sha256sum < "$(GRAFANA_DATASOURCE_TMP).rendered" | cut -c1-64)" = "$$(sha256sum < "$$target" | cut -c1-64)" ]; then \
-			echo "OK   провижининг датасорса актуален ($$target)"; \
-		else \
-			install -o root -g grafana -m 640 "$(GRAFANA_DATASOURCE_TMP).rendered" "$$target"; \
-			echo "OK   провижининг датасорса обновлён ($$target)"; \
-			echo "ВНИМАНИЕ: Grafana применяет датасорсы из provisioning только при старте. Пока владелец не сделает admin-reload"; \
-			echo "  curl -u admin:<пароль> -X POST $(GRAFANA_STAGING_URL)/api/admin/provisioning/datasources/reload"; \
-			echo "  (или не перезапустит grafana-server), датасорс ch-rosstat не активен и smoke упадёт: см. deploy/staging/README.md"; \
-		fi'
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Provisioning алертов live-мониторинга ML (infra/4.3) на staging: файл кладётся
 # в /etc/grafana/provisioning/alerting/ рядом с датасорсом. Grafana применяет
@@ -940,35 +762,20 @@ grafana-provision-staging:
 # (POST /api/admin/provisioning/alert-rules/reload) или рестарт grafana-server.
 # Админ-пароль не хранится в репозитории: цель только печатает команду.
 grafana-provision-alerting-staging:
-	@test -f grafana/provisioning/alerting/ml-live.yaml || { echo "нет grafana/provisioning/alerting/ml-live.yaml"; exit 1; }
-	@scp -q grafana/provisioning/alerting/ml-live.yaml "$(STAGING_HOST):/tmp/ml-live-alerting.yaml" || { echo "scp: alerting-файл не доехал до $(STAGING_HOST)"; exit 1; }
-	@ssh $(STAGING_HOST) 'set -eu; \
-		install -d -o root -g grafana -m 755 /etc/grafana/provisioning/alerting; \
-		install -o root -g grafana -m 640 /tmp/ml-live-alerting.yaml /etc/grafana/provisioning/alerting/ml-live.yaml; \
-		rm -f /tmp/ml-live-alerting.yaml; \
-		echo "OK   alerting provisioning установлен: /etc/grafana/provisioning/alerting/ml-live.yaml"; \
-		echo "     reload: curl -u admin:<пароль> -X POST http://127.0.0.1:3000/api/admin/provisioning/alert-rules/reload"; \
-		echo "     (или systemctl restart grafana-server)"'
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 # Деплой всех четырёх дашбордов ($(DASHBOARDS)) на staging: провижининг датасорса → push → smoke.
 # Токен (GRAFANA_STAGING_TOKEN, сервис-аккаунт Editor на staging) живёт только у владельца
 # в $(ROSSTAT_ENV); gcx общается с инстансом через туннель, а панели — с ClickHouse хоста.
 # Grafana и systemd на хосте не трогаются: нужен только поднятый туннель.
 grafana-deploy-staging:
-	@test -n "$$GRAFANA_STAGING_TOKEN" || { echo "задайте GRAFANA_STAGING_TOKEN в $(ROSSTAT_ENV) — токен сервис-аккаунта Editor на staging; создаётся одноразово вручную (runbook: docs/superpowers/specs/2026-10-12-grafana-gold-thesis-design.md §6)"; exit 1; }
-	@curl -sf -m 3 $(GRAFANA_STAGING_URL)/api/health >/dev/null 2>&1 || { echo "staging Grafana не отвечает на $(GRAFANA_STAGING_URL): поднимите туннель — ssh -N -L 3001:127.0.0.1:3000 $(STAGING_HOST)"; exit 1; }
-	@$(MAKE) grafana-provision-staging --no-print-directory
-	@$(MAKE) grafana-provision-alerting-staging --no-print-directory
-	@for uid in $(DASHBOARDS); do \
-		echo "push dashboard/$$uid.json"; \
-		GRAFANA_SERVER=$(GRAFANA_STAGING_URL) GRAFANA_ORG_ID=$(GRAFANA_ORG_ID) GRAFANA_TOKEN="$$GRAFANA_STAGING_TOKEN" \
-			gcx resources push dashboards --path dashboard/$$uid.json || exit 1; \
-	done
-	@for uid in $(DASHBOARDS); do \
-		echo "smoke uid=$$uid"; \
-		GRAFANA_URL=$(GRAFANA_STAGING_URL) GRAFANA_TOKEN="$$GRAFANA_STAGING_TOKEN" \
-			python3 scripts/grafana_check.py --uid $$uid || exit 1; \
-	done
+	@echo "Цель '$@' устарела: staging-деплой перенесён в https://github.com/kmlebedev/rosstat-infra"
+	@echo "Новые команды: ansible-playbook -i ansible/inventory.yml ansible/site.yml | verify.yml | clickhouse-upgrade.yml | mlflow-upgrade.yml | grafana-dashboards.yml"
+	@echo "Документация: https://github.com/kmlebedev/rosstat-infra/blob/main/ansible/README.md и docs/RUNBOOK.md"
+	@exit 1
 
 info:
 	@echo "BINARY    = $(TARGET)"

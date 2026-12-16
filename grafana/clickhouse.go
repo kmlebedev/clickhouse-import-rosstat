@@ -10,7 +10,7 @@ import (
 
 const (
 	// DatasourceType — ID плагина ClickHouse, DatasourceUID — UID датасорса стенда.
-	// UID меняется только вместе с провижинингом (grafana/provisioning, deploy/staging).
+	// UID меняется только вместе с провижинингом (grafana/provisioning; staging — rosstat-infra).
 	DatasourceType = "grafana-clickhouse-datasource"
 	DatasourceUID  = "ch-rosstat"
 
