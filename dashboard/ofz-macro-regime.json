@@ -1,0 +1,1094 @@
+{
+  "apiVersion": "dashboard.grafana.app/v1beta1",
+  "kind": "Dashboard",
+  "metadata": {
+    "name": "ofz-macro-regime"
+  },
+  "spec": {
+    "uid": "ofz-macro-regime",
+    "title": "Макрорежим длинного конца ОФЗ — премия за срок и подтверждения",
+    "tags": [
+      "ofz-market",
+      "cbr",
+      "bonds"
+    ],
+    "timezone": "browser",
+    "editable": true,
+    "graphTooltip": 0,
+    "time": {
+      "from": "2013-09-01",
+      "to": "now"
+    },
+    "fiscalYearStartMonth": 0,
+    "refresh": "1h",
+    "schemaVersion": 42,
+    "panels": [
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Премия за срок",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 0
+        },
+        "id": 20,
+        "panels": []
+      },
+      {
+        "type": "stat",
+        "id": 1,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT argMaxIf(term_premium_10y, date, term_premium_10y IS NOT NULL) AS \"Премия 10л, п.п.\"\nFROM v_ofz_macro_regime\n",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Премия 10л, п.п.",
+        "description": "КБД ЦБ 10 лет минус ожидаемая эффективная доходность ключевой ставки на 10 лет по траектории на дату (факт, фьючерсы KEYRATE, прогноз ЦБ key_rate_avg, подогнанный под средние за год; после горизонта прогноза — середина последнего года). Последний месяц витрины. На 2026-12-17 — 8.26 п.п.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 4,
+          "w": 8,
+          "x": 0,
+          "y": 1
+        },
+        "repeatDirection": "h",
+        "options": {
+          "graphMode": "area",
+          "colorMode": "value",
+          "justifyMode": "auto",
+          "textMode": "auto",
+          "wideLayout": true,
+          "showPercentChange": false,
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ]
+          },
+          "percentChangeColorMode": "standard",
+          "orientation": ""
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "stat",
+        "id": 2,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT argMaxIf(term_premium_10y_chg_3m, date, term_premium_10y_chg_3m IS NOT NULL) AS \"Изменение за 3 мес., п.п.\"\nFROM v_ofz_macro_regime\n",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Изменение за 3 мес., п.п.",
+        "description": "Премия 10л сейчас минус три месяца назад. Положительное — длинный конец дорожает относительно ожидаемой ставки быстрее, чем меняются ожидания.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 4,
+          "w": 8,
+          "x": 8,
+          "y": 1
+        },
+        "repeatDirection": "h",
+        "options": {
+          "graphMode": "area",
+          "colorMode": "value",
+          "justifyMode": "auto",
+          "textMode": "auto",
+          "wideLayout": true,
+          "showPercentChange": false,
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ]
+          },
+          "percentChangeColorMode": "standard",
+          "orientation": ""
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "stat",
+        "id": 3,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT argMaxIf(term_premium_10y_pctl, date, term_premium_10y_pctl IS NOT NULL) AS \"Перцентиль на дату, %\"\nFROM v_ofz_macro_regime\n",
+            "editorType": "sql",
+            "format": 1,
+            "queryType": "table",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Перцентиль на дату, %",
+        "description": "Доля месяцев с 2024-02 по текущий, в которых премия 10л была не выше нынешней. Ряд короткий: перцентиль появляется с 12-й точки и описывает только историю модели, не «норму».",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 4,
+          "w": 8,
+          "x": 16,
+          "y": 1
+        },
+        "repeatDirection": "h",
+        "options": {
+          "graphMode": "area",
+          "colorMode": "value",
+          "justifyMode": "auto",
+          "textMode": "auto",
+          "wideLayout": true,
+          "showPercentChange": false,
+          "reduceOptions": {
+            "values": false,
+            "calcs": [
+              "lastNotNull"
+            ]
+          },
+          "percentChangeColorMode": "standard",
+          "orientation": ""
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 4,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       ofz_10y AS \"КБД 10л\", expected_10y AS \"Ожидаемая 10л\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          },
+          {
+            "refId": "B",
+            "rawSql": "SELECT date AS time,\n       forecast_horizon_year AS \"Последний год прогноза ЦБ\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "КБД 10л и ожидаемая доходность ставки на 10 лет, %",
+        "description": "Разрыв между линиями — премия за срок 10л. Серая ступенька (правая ось) — последний год выпуска прогноза ЦБ на дату: в месяц её смены ожидаемая 10л прыгает методически (меняется якорь «середина последнего года»), а не рыночно. Доля окна за горизонтом — held_share_10y (~0.7).",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 5
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": [
+            {
+              "matcher": {
+                "id": "byName",
+                "options": "Последний год прогноза ЦБ"
+              },
+              "properties": [
+                {
+                  "id": "custom.axisPlacement",
+                  "value": "right"
+                },
+                {
+                  "id": "unit",
+                  "value": "short"
+                },
+                {
+                  "id": "decimals",
+                  "value": 0
+                },
+                {
+                  "id": "custom.lineInterpolation",
+                  "value": "stepAfter"
+                },
+                {
+                  "id": "color",
+                  "value": {
+                    "mode": "fixed",
+                    "fixedColor": "gray"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 5,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       term_premium_10y AS \"10 лет\", term_premium_5y AS \"5 лет\", term_premium_2y AS \"2 года\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Премия за срок 10л / 5л / 2л, п.п.",
+        "description": "Премия по трём срокам. Расширение 10л при стоящей 2л — надбавка за длинный срок (инфляционный и бюджетный риск), а не ожидание ставки. NULL — КБД старше 10 дней.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 5
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 6,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       ofz_10y_minus_key_rate_pp AS \"ОФЗ 10л − ключ\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "ОФЗ 10л − ключевая ставка (с 2013), п.п.",
+        "description": "Грубый заменитель премии за срок до 2024 года, когда прогноза ЦБ ещё нет: даёт длинную историю для сравнения уровней.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 13
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Кривая",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 21
+        },
+        "id": 21,
+        "panels": []
+      },
+      {
+        "type": "timeseries",
+        "id": 7,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       slope_10y_1y_pp AS \"Наклон 10л − 1г\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Наклон КБД 10л − 1г, п.п.",
+        "description": "Рост наклона при стоящей короткой ставке — медвежье «укручение»: растёт именно длинный конец.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 22
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 8,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       real_yield_10y_pp AS \"КБД 10л − ИПЦ г/г\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Реальная доходность 10л, п.п.",
+        "description": "КБД 10 лет минус ИПЦ г/г, известный на дату публикации. Историческое сравнение уровня реальной доходности; перцентиль — в витрине (real_yield_10y_pp_pctl).",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 22
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Инфляция",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 30
+        },
+        "id": 22,
+        "panels": []
+      },
+      {
+        "type": "timeseries",
+        "id": 9,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       inflation_yoy AS \"ИПЦ г/г\", infl_exp_households AS \"Ожидания населения на год\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "ИПЦ г/г и ожидания населения, %",
+        "description": "Фактическая инфляция на дату публикации и инфляционные ожидания населения (опрос ЦБ). Разворот ожиданий обычно предшествует развороту длинного конца.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 31
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 10,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       cbr_cpi_next_year_mid AS \"Прогноз ЦБ, середина\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          },
+          {
+            "refId": "B",
+            "rawSql": "SELECT date AS time,\n       cbr_cpi_revision_3m_pp AS \"Пересмотр за 3 мес., п.п.\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Прогноз ЦБ по инфляции на следующий год и пересмотр за 3 мес., %",
+        "description": "Середина диапазона cpi_avg на год year(date)+1 из выпуска, доступного на дату, и его изменение за 3 месяца для того же года (правая ось). Смена целевого года в январе — новый ряд.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 31
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": [
+            {
+              "matcher": {
+                "id": "byFrameRefID",
+                "options": "B"
+              },
+              "properties": [
+                {
+                  "id": "custom.axisPlacement",
+                  "value": "right"
+                },
+                {
+                  "id": "unit",
+                  "value": "short"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Ставка",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 39
+        },
+        "id": 23,
+        "panels": []
+      },
+      {
+        "type": "timeseries",
+        "id": 11,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       cbr_key_rate_next_year_mid AS \"Прогноз ЦБ, середина\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          },
+          {
+            "refId": "B",
+            "rawSql": "SELECT date AS time,\n       cbr_key_rate_revision_3m_pp AS \"Пересмотр за 3 мес., п.п.\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Прогноз ЦБ по ставке на следующий год и пересмотр за 3 мес., %",
+        "description": "Середина диапазона key_rate_avg на следующий год и пересмотр за 3 месяца (правая ось). Повышение прогноза ставки поднимает ожидаемую доходность и снижает премию при той же КБД.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 40
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percent",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": [
+            {
+              "matcher": {
+                "id": "byFrameRefID",
+                "options": "B"
+              },
+              "properties": [
+                {
+                  "id": "custom.axisPlacement",
+                  "value": "right"
+                },
+                {
+                  "id": "unit",
+                  "value": "short"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 12,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       futures_vs_forecast_pp AS \"Фьючерсы − прогноз ЦБ\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Фьючерсы − прогноз ЦБ (1 год), п.п.",
+        "description": "Ожидаемая доходность ставки на год с фьючерсами KEYRATE минус та же без фьючерсов: насколько рынок расходится с прогнозом ЦБ на ближнем горизонте. Пусто, пока фьючерсов нет (до 2026-09).",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 40
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "row",
+        "collapsed": false,
+        "title": "Предложение",
+        "gridPos": {
+          "h": 1,
+          "w": 24,
+          "x": 0,
+          "y": 48
+        },
+        "id": 24,
+        "panels": []
+      },
+      {
+        "type": "timeseries",
+        "id": 13,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       auction_placed_bn AS \"Размещено, млрд ₽\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Размещено ОФЗ за месяц, млрд ₽",
+        "description": "Все размещения Минфина за месяц, включая ДРПА. Пропуск — месяц без аукционов.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 49
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 14,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       auction_demand_to_placed AS \"Спрос / размещено\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Спрос / размещено (основные аукционы)",
+        "description": "Σ спроса / Σ размещения на основных аукционах месяца (без ДРПА). Меньше — Минфин забирает большую часть заявок.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 12,
+          "y": 49
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      },
+      {
+        "type": "timeseries",
+        "id": 15,
+        "targets": [
+          {
+            "refId": "A",
+            "rawSql": "SELECT date AS time,\n       auction_cutoff_minus_secondary_pp AS \"Отсечка − вторичка\"\nFROM v_ofz_macro_regime\nWHERE $__timeFilter(date)\nORDER BY date\n",
+            "editorType": "sql",
+            "format": 0,
+            "queryType": "timeseries",
+            "pluginVersion": "4.3.2"
+          }
+        ],
+        "title": "Отсечка − вторичка, ОФЗ-ПД, п.п.",
+        "description": "Средневзвешенная по объёму разница доходности отсечения и вторичного рынка на основных аукционах ОФЗ-ПД. Положительная — Минфин платит премию к рынку за размещение.",
+        "transparent": false,
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "ch-rosstat"
+        },
+        "gridPos": {
+          "h": 8,
+          "w": 12,
+          "x": 0,
+          "y": 57
+        },
+        "repeatDirection": "h",
+        "options": {
+          "legend": {
+            "displayMode": "table",
+            "placement": "bottom",
+            "showLegend": true,
+            "calcs": [
+              "lastNotNull",
+              "min",
+              "max"
+            ]
+          },
+          "tooltip": {
+            "mode": "single",
+            "sort": "none"
+          }
+        },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "short",
+            "decimals": 2,
+            "color": {
+              "mode": "palette-classic"
+            },
+            "custom": {
+              "gradientMode": "none",
+              "lineWidth": 1,
+              "lineInterpolation": "linear",
+              "fillOpacity": 0,
+              "showPoints": "always",
+              "pointSize": 4,
+              "spanNulls": false
+            }
+          },
+          "overrides": []
+        }
+      }
+    ],
+    "templating": {},
+    "annotations": {}
+  }
+}

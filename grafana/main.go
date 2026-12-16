@@ -41,6 +41,7 @@ func main() {
 		{UralsBudgetRuleUID, NewUralsBudgetRule},
 		{BondAttractivenessUID, NewBondAttractiveness},
 		{BondCalculatorUID, NewBondCalculator},
+		{OfzMacroRegimeUID, NewOfzMacroRegime},
 	}
 
 	selected := dashboards
