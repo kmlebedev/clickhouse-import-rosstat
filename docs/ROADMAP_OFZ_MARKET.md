@@ -427,7 +427,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P1 |
 | Зависит от | `ofz-market/1.14` (PR #655) |
 | Issue | — |
-| Статус | 🔶 In Review |
+| Статус | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-17-bond-index-path-sql-projection-design.md), [plan](superpowers/plans/2026-12-17-bond-index-path-sql-projection.md) |
 
@@ -529,6 +529,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
 | `ofz-market/1.14` | 🔶 In Review — PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) |
-| `ofz-market/1.15` | 🔶 In Review |
+| `ofz-market/1.15` | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
