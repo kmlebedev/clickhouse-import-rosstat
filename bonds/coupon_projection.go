@@ -50,27 +50,14 @@ type keyRateForecast struct {
 	Years       map[int]float64
 }
 
-type projectionAnchor struct {
-	Date  time.Time
-	Value float64
-}
-
-type keyRatePath struct {
-	calcDate   time.Time
-	actual     []projectionPoint
-	current    float64
-	startDate  time.Time
-	startValue float64
-	anchors    []projectionAnchor
-}
-
 type couponProjectionInput struct {
 	CalcDate    time.Time
 	Bonds       []projectionBond
-	KeyRate     []projectionPoint
-	Ruonia      []projectionPoint
-	Forecast    *keyRateForecast
-	NextMeeting time.Time
+	Path        *indexPath
+	HasForecast bool
+	// Extended — окна same_5/same_7 и сложный процент (пункт 1.15); false — набор кандидатов 1.14
+	// (same_0/previous, простое начисление), только для сравнения в backtest.
+	Extended bool
 }
 
 type projectionBond struct {
@@ -90,6 +77,9 @@ type bondCouponProjectionRow struct {
 	FaceValue           float64
 	BaseIndex           string
 	LagMode             string
+	Window              string
+	Accrual             string
+	PathConflict        bool
 	SpreadPP            *float64
 	IndexAvgPct         *float64
 	ProjectedRatePct    *float64
@@ -104,21 +94,21 @@ type bondCouponProjectionRow struct {
 	UpdatedAt           time.Time
 }
 
-type projectionIndex struct {
-	calcDate     time.Time
-	keyRate      []projectionPoint
-	ruonia       []projectionPoint
-	keyPath      *keyRatePath
-	ruoniaSpread float64
-}
-
 type projectionModel struct {
 	base     string
-	lag      string
+	window   string
+	accrual  string
 	spread   float64
 	history  int
 	fitError *float64
 	method   string
+}
+
+func (m projectionModel) lagMode() string {
+	if m.window == projectionWindowPrevious {
+		return projectionLagPrevious
+	}
+	return projectionLagSame
 }
 
 func normalizeProjectionPoints(points []projectionPoint, upTo time.Time) []projectionPoint {
@@ -170,82 +160,6 @@ func selectLatestKeyRateForecast(rows []keyRateForecastRow, calcDate time.Time) 
 	return &keyRateForecast{ReleaseDate: latestRelease, MeetingDate: latestMeeting, Years: years}
 }
 
-func computeKeyRatePath(calcDate time.Time, actual []projectionPoint, current float64, nextMeeting time.Time, forecast *keyRateForecast) *keyRatePath {
-	calcDate = dateOnly(calcDate)
-	path := &keyRatePath{
-		calcDate:   calcDate,
-		actual:     normalizeProjectionPoints(actual, calcDate),
-		current:    current,
-		startDate:  calcDate,
-		startValue: current,
-	}
-	if !nextMeeting.IsZero() {
-		nextMeeting = dateOnly(nextMeeting)
-		if nextMeeting.After(calcDate) {
-			path.startDate = nextMeeting
-		}
-	}
-	if forecast == nil {
-		return path
-	}
-	years := make([]int, 0, len(forecast.Years))
-	for year := range forecast.Years {
-		if year > calcDate.Year() {
-			years = append(years, year)
-		}
-	}
-	sort.Ints(years)
-	for _, year := range years {
-		anchor := projectionAnchor{Date: time.Date(year, time.July, 1, 0, 0, 0, 0, time.UTC), Value: forecast.Years[year]}
-		if !anchor.Date.After(path.startDate) {
-			path.startValue = anchor.Value
-			continue
-		}
-		path.anchors = append(path.anchors, anchor)
-	}
-	return path
-}
-
-func (p *keyRatePath) actualValueOn(day time.Time) (float64, bool) {
-	day = dateOnly(day)
-	idx := sort.Search(len(p.actual), func(i int) bool { return p.actual[i].Date.After(day) }) - 1
-	if idx < 0 {
-		return 0, false
-	}
-	return p.actual[idx].Value, true
-}
-
-func (p *keyRatePath) valueOn(day time.Time) float64 {
-	day = dateOnly(day)
-	if !day.After(p.calcDate) {
-		if value, ok := p.actualValueOn(day); ok {
-			return value
-		}
-		return p.current
-	}
-	if !day.After(p.startDate) {
-		return p.startValue
-	}
-	if len(p.anchors) == 0 {
-		return p.startValue
-	}
-	prevDate := p.startDate
-	prevValue := p.startValue
-	for _, anchor := range p.anchors {
-		if !day.After(anchor.Date) {
-			span := daysBetween(prevDate, anchor.Date)
-			if span <= 0 {
-				return anchor.Value
-			}
-			frac := float64(daysBetween(prevDate, day)) / float64(span)
-			return prevValue + (anchor.Value-prevValue)*frac
-		}
-		prevDate = anchor.Date
-		prevValue = anchor.Value
-	}
-	return prevValue
-}
-
 func trailingRuoniaSpread(keyRate, ruonia []projectionPoint, calcDate time.Time, window int) float64 {
 	calcDate = dateOnly(calcDate)
 	key := normalizeProjectionPoints(keyRate, calcDate)
@@ -270,20 +184,6 @@ func trailingRuoniaSpread(keyRate, ruonia []projectionPoint, calcDate time.Time,
 	return medianFloat(diffs)
 }
 
-func newProjectionIndex(input couponProjectionInput, currentKeyRate float64) *projectionIndex {
-	calcDate := dateOnly(input.CalcDate)
-	keyActual := normalizeProjectionPoints(input.KeyRate, calcDate)
-	ruoniaActual := normalizeProjectionPoints(input.Ruonia, calcDate)
-	path := computeKeyRatePath(calcDate, keyActual, currentKeyRate, input.NextMeeting, input.Forecast)
-	return &projectionIndex{
-		calcDate:     calcDate,
-		keyRate:      keyActual,
-		ruonia:       ruoniaActual,
-		keyPath:      path,
-		ruoniaSpread: trailingRuoniaSpread(keyActual, ruoniaActual, calcDate, projectionRuoniaSpreadWindow),
-	}
-}
-
 func projectionActualAt(points []projectionPoint, day time.Time) (float64, bool) {
 	day = dateOnly(day)
 	idx := sort.Search(len(points), func(i int) bool { return points[i].Date.After(day) }) - 1
@@ -291,43 +191,6 @@ func projectionActualAt(points []projectionPoint, day time.Time) (float64, bool)
 		return 0, false
 	}
 	return points[idx].Value, true
-}
-
-func (idx *projectionIndex) valueOn(base string, day time.Time) (float64, bool) {
-	day = dateOnly(day)
-	if !day.After(idx.calcDate) {
-		if base == projectionBaseRuonia {
-			return projectionActualAt(idx.ruonia, day)
-		}
-		return projectionActualAt(idx.keyRate, day)
-	}
-	value := idx.keyPath.valueOn(day)
-	if base == projectionBaseRuonia {
-		value += idx.ruoniaSpread
-	}
-	return value, true
-}
-
-func (idx *projectionIndex) average(base string, start, end time.Time) (float64, bool) {
-	start = dateOnly(start)
-	end = dateOnly(end)
-	if !start.Before(end) {
-		return 0, false
-	}
-	var sum float64
-	var days int
-	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
-		value, ok := idx.valueOn(base, day)
-		if !ok {
-			return 0, false
-		}
-		sum += value
-		days++
-	}
-	if days == 0 {
-		return 0, false
-	}
-	return sum / float64(days), true
 }
 
 // medianFloat возвращает медиану; пустой срез — 0 (вызывающий код проверяет len заранее).
@@ -361,11 +224,15 @@ func projectionFaceAtStart(asof, start time.Time, currentFace float64, rows []ca
 			face -= *row.Amount
 		}
 	}
-	if face < 0 {
+	if face < projectionFaceEpsilon {
 		return 0
 	}
 	return face
 }
+
+// projectionFaceEpsilon — остаток номинала ниже этого порога (руб.) — полное погашение: сумма
+// амортизаций в float64 оставляет ±1e-13, знак которого зависит от порядка суммирования.
+const projectionFaceEpsilon = 1e-6
 
 type projectionPeriod struct {
 	start  time.Time
@@ -409,11 +276,90 @@ func projectionBases(details string) ([]string, bool) {
 	}
 }
 
-func buildProjectionModel(bond projectionBond, idx *projectionIndex, calcDate time.Time) (projectionModel, string, bool) {
-	bases, supported := projectionBases(bond.CouponDetails)
-	if !supported || len(bases) == 0 {
+const (
+	projectionWindowSame0    = "same_0"
+	projectionWindowSame5    = "same_5"
+	projectionWindowSame7    = "same_7"
+	projectionWindowPrevious = "previous"
+
+	// projectionTieTolerancePP — кандидаты с fit_error в пределах допуска от лучшего считаются
+	// равными, выбирается более простой.
+	projectionTieTolerancePP = 0.005
+)
+
+type projectionCandidate struct {
+	Base, Window, Accrual string
+}
+
+// projectionCandidates — кандидаты модели купона в порядке простоты: начисление (simple <
+// compound), окно (same_0 < same_5 < same_7 < previous), база (порядок projectionBases).
+// compound — только если coupon_details содержит «индекс».
+func projectionCandidates(details string, extended bool) []projectionCandidate {
+	bases, ok := projectionBases(details)
+	if !ok {
+		return nil
+	}
+	windows := []string{projectionWindowSame0, projectionWindowPrevious}
+	accruals := []string{projectionAccrualSimple}
+	if extended {
+		windows = []string{projectionWindowSame0, projectionWindowSame5, projectionWindowSame7, projectionWindowPrevious}
+		if strings.Contains(strings.ToLower(details), "индекс") {
+			accruals = append(accruals, projectionAccrualCompound)
+		}
+	}
+	out := make([]projectionCandidate, 0, len(bases)*len(windows)*len(accruals))
+	for _, accrual := range accruals {
+		for _, window := range windows {
+			for _, base := range bases {
+				out = append(out, projectionCandidate{Base: base, Window: window, Accrual: accrual})
+			}
+		}
+	}
+	return out
+}
+
+func projectionWindowShift(window string) int {
+	switch window {
+	case projectionWindowSame5:
+		return 5
+	case projectionWindowSame7:
+		return 7
+	default:
+		return 0
+	}
+}
+
+// projectionWindowBounds — границы окна индекса для периода [start, end): same_N — сдвиг на N
+// рабочих дней назад, previous — предыдущий купонный период.
+func projectionWindowBounds(path *indexPath, window string, start, end time.Time, prev *projectionPeriodDates) (time.Time, time.Time, bool) {
+	if window == projectionWindowPrevious {
+		if prev == nil {
+			return time.Time{}, time.Time{}, false
+		}
+		return prev.start, prev.end, true
+	}
+	n := projectionWindowShift(window)
+	ws, ok := path.shiftBusinessDays(start, n)
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	we, ok := path.shiftBusinessDays(end, n)
+	if !ok || !ws.Before(we) {
+		return time.Time{}, time.Time{}, false
+	}
+	return ws, we, true
+}
+
+func projectionPeriodRate(period projectionPeriod) float64 {
+	return period.amount / period.face * projectionDaysInYear / float64(daysBetween(period.start, period.end)) * projectionPercentMultiplier
+}
+
+func buildProjectionModel(bond projectionBond, path *indexPath, calcDate time.Time, extended bool) (projectionModel, string, bool) {
+	candidates := projectionCandidates(bond.CouponDetails, extended)
+	if len(candidates) == 0 {
 		return projectionModel{}, projectionStatusUnsupportedBase, false
 	}
+	bases, _ := projectionBases(bond.CouponDetails)
 	coupons := projectionCouponRows(bond.Rows)
 	known := make([]projectionPeriod, 0, len(coupons))
 	for i, coupon := range coupons {
@@ -422,12 +368,11 @@ func buildProjectionModel(bond projectionBond, idx *projectionIndex, calcDate ti
 		}
 		start := dateOnly(coupon.PeriodStart)
 		end := dateOnly(coupon.CashflowDate)
-		if !start.Before(end) || end.After(idx.calcDate) {
+		if !start.Before(end) || end.After(calcDate) {
 			continue
 		}
 		face := projectionFaceAtStart(calcDate, start, bond.FaceValue, bond.Rows)
-		days := daysBetween(start, end)
-		if face <= 0 || days <= 0 {
+		if face <= 0 || daysBetween(start, end) <= 0 {
 			continue
 		}
 		var prev *projectionPeriodDates
@@ -438,9 +383,7 @@ func buildProjectionModel(bond projectionBond, idx *projectionIndex, calcDate ti
 				prev = &projectionPeriodDates{start: pStart, end: pEnd}
 			}
 		}
-		known = append(known, projectionPeriod{
-			start: start, end: end, amount: *coupon.Amount, face: face, prev: prev,
-		})
+		known = append(known, projectionPeriod{start: start, end: end, amount: *coupon.Amount, face: face, prev: prev})
 	}
 	if len(known) > projectionMaxHistory {
 		known = known[len(known)-projectionMaxHistory:]
@@ -450,116 +393,143 @@ func buildProjectionModel(bond projectionBond, idx *projectionIndex, calcDate ti
 		if bond.CouponPercent == nil || *bond.CouponPercent <= 0 {
 			return projectionModel{}, projectionStatusInsufficientHistory, false
 		}
-		base := bases[0]
-		var ref *projectionPeriodDates
-		for _, coupon := range coupons {
-			start := dateOnly(coupon.PeriodStart)
-			end := dateOnly(coupon.CashflowDate)
-			if !start.Before(end) {
-				continue
-			}
-			if !start.After(idx.calcDate) {
-				ref = &projectionPeriodDates{start: start, end: end}
-				if !end.Before(idx.calcDate) {
-					break
-				}
-			}
-		}
-		if ref == nil {
-			for _, coupon := range coupons {
-				start := dateOnly(coupon.PeriodStart)
-				end := dateOnly(coupon.CashflowDate)
-				if !start.Before(end) || start.Before(idx.calcDate) {
-					continue
-				}
-				ref = &projectionPeriodDates{start: start, end: end}
-				break
-			}
-		}
+		ref := projectionCouponPercentReference(coupons, calcDate)
 		if ref == nil {
 			return projectionModel{}, projectionStatusInsufficientHistory, false
 		}
-		avg, ok := idx.average(base, ref.start, ref.end)
+		avg, ok := path.windowRate(bases[0], projectionAccrualSimple, ref.start, ref.end)
 		if !ok {
 			return projectionModel{}, projectionStatusInsufficientHistory, false
 		}
 		return projectionModel{
-			base: base, lag: projectionLagSame,
-			spread: *bond.CouponPercent - avg, history: 0,
-			method: projectionMethodCouponPercent,
+			base: bases[0], window: projectionWindowSame0, accrual: projectionAccrualSimple,
+			spread: *bond.CouponPercent - avg, method: projectionMethodCouponPercent,
 		}, "", true
 	}
 
 	if len(known) == 1 {
 		period := known[0]
 		for _, base := range bases {
-			avg, ok := idx.average(base, period.start, period.end)
+			avg, ok := path.windowRate(base, projectionAccrualSimple, period.start, period.end)
 			if !ok {
 				continue
 			}
-			rate := period.amount / period.face * projectionDaysInYear / float64(daysBetween(period.start, period.end)) * projectionPercentMultiplier
 			return projectionModel{
-				base: base, lag: projectionLagSame,
-				spread: rate - avg, history: 1,
-				fitError: projectionFloatPtr(0),
-				method:   projectionMethodHistory,
+				base: base, window: projectionWindowSame0, accrual: projectionAccrualSimple,
+				spread: projectionPeriodRate(period) - avg, history: 1,
+				fitError: projectionFloatPtr(0), method: projectionMethodHistory,
 			}, "", true
 		}
 		return projectionModel{}, projectionStatusInsufficientHistory, false
 	}
 
-	best := projectionModel{}
-	bestScore := projectionMaxFitErrorPP + 1
-	found := false
-	for _, base := range bases {
-		for _, lag := range []string{projectionLagSame, projectionLagPrevious} {
-			spreads := make([]float64, 0, len(known))
-			for _, period := range known {
-				windowStart, windowEnd := period.start, period.end
-				if lag == projectionLagPrevious {
-					if period.prev == nil {
-						continue
-					}
-					windowStart, windowEnd = period.prev.start, period.prev.end
-				}
-				avg, ok := idx.average(base, windowStart, windowEnd)
-				if !ok {
-					continue
-				}
-				rate := period.amount / period.face * projectionDaysInYear / float64(daysBetween(period.start, period.end)) * projectionPercentMultiplier
-				spreads = append(spreads, rate-avg)
-			}
-			if len(spreads) == 0 {
+	type fit struct {
+		candidate projectionCandidate
+		spread    float64
+		fitError  float64
+		history   int
+	}
+	baseOrder := make(map[string]int, len(bases))
+	for i, b := range bases {
+		baseOrder[b] = i
+	}
+	fits := make([]fit, 0, len(candidates))
+	for _, c := range candidates {
+		spreads := make([]float64, 0, len(known))
+		for _, period := range known {
+			ws, we, ok := projectionWindowBounds(path, c.Window, period.start, period.end, period.prev)
+			if !ok {
 				continue
 			}
-			median := medianFloat(spreads)
-			absDev := make([]float64, len(spreads))
-			for i, spread := range spreads {
-				diff := spread - median
-				if diff < 0 {
-					diff = -diff
-				}
-				absDev[i] = diff
+			avg, ok := path.windowRate(c.Base, c.Accrual, ws, we)
+			if !ok {
+				continue
 			}
-			fitError := medianFloat(absDev)
-			if !found || fitError < bestScore-1e-9 ||
-				(math.Abs(fitError-bestScore) <= 1e-9 && len(spreads) > best.history) {
-				best = projectionModel{
-					base: base, lag: lag, spread: median, history: len(spreads),
-					fitError: projectionFloatPtr(fitError), method: projectionMethodHistory,
-				}
-				bestScore = fitError
-				found = true
+			spreads = append(spreads, projectionPeriodRate(period)-avg)
+		}
+		if len(spreads) == 0 {
+			continue
+		}
+		median := medianFloat(spreads)
+		absDev := make([]float64, len(spreads))
+		for i, spread := range spreads {
+			absDev[i] = math.Abs(spread - median)
+		}
+		fits = append(fits, fit{candidate: c, spread: median, fitError: medianFloat(absDev), history: len(spreads)})
+	}
+	if len(fits) == 0 {
+		return projectionModel{}, projectionStatusInsufficientHistory, false
+	}
+	bestFit := fits[0].fitError
+	for _, f := range fits[1:] {
+		if f.fitError < bestFit {
+			bestFit = f.fitError
+		}
+	}
+	accrualOrder := map[string]int{projectionAccrualSimple: 0, projectionAccrualCompound: 1}
+	windowOrder := map[string]int{projectionWindowSame0: 0, projectionWindowSame5: 1, projectionWindowSame7: 2, projectionWindowPrevious: 3}
+	less := func(a, b fit) bool {
+		if accrualOrder[a.candidate.Accrual] != accrualOrder[b.candidate.Accrual] {
+			return accrualOrder[a.candidate.Accrual] < accrualOrder[b.candidate.Accrual]
+		}
+		if windowOrder[a.candidate.Window] != windowOrder[b.candidate.Window] {
+			return windowOrder[a.candidate.Window] < windowOrder[b.candidate.Window]
+		}
+		if a.history != b.history {
+			return a.history > b.history
+		}
+		return baseOrder[a.candidate.Base] < baseOrder[b.candidate.Base]
+	}
+	var best *fit
+	for i := range fits {
+		f := fits[i]
+		if f.fitError > bestFit+projectionTieTolerancePP+1e-12 {
+			continue
+		}
+		if best == nil || less(f, *best) {
+			best = &fits[i]
+		}
+	}
+	model := projectionModel{
+		base: best.candidate.Base, window: best.candidate.Window, accrual: best.candidate.Accrual,
+		spread: best.spread, history: best.history, fitError: projectionFloatPtr(best.fitError),
+		method: projectionMethodHistory,
+	}
+	if best.fitError > projectionMaxFitErrorPP {
+		return model, projectionStatusHighError, false
+	}
+	return model, "", true
+}
+
+// projectionCouponPercentReference — период для fallback по coupon_percent: текущий (начат не
+// позже даты расчёта), иначе первый будущий (правило 1.14).
+func projectionCouponPercentReference(coupons []cashflowRow, calcDate time.Time) *projectionPeriodDates {
+	var ref *projectionPeriodDates
+	for _, coupon := range coupons {
+		start := dateOnly(coupon.PeriodStart)
+		end := dateOnly(coupon.CashflowDate)
+		if !start.Before(end) {
+			continue
+		}
+		if !start.After(calcDate) {
+			ref = &projectionPeriodDates{start: start, end: end}
+			if !end.Before(calcDate) {
+				break
 			}
 		}
 	}
-	if !found {
-		return projectionModel{}, projectionStatusInsufficientHistory, false
+	if ref != nil {
+		return ref
 	}
-	if best.fitError != nil && *best.fitError > projectionMaxFitErrorPP {
-		return best, projectionStatusHighError, false
+	for _, coupon := range coupons {
+		start := dateOnly(coupon.PeriodStart)
+		end := dateOnly(coupon.CashflowDate)
+		if !start.Before(end) || start.Before(calcDate) {
+			continue
+		}
+		return &projectionPeriodDates{start: start, end: end}
 	}
-	return best, "", true
+	return nil
 }
 
 func projectionPreviousWindow(coupons []cashflowRow, periodStart, periodEnd time.Time) (time.Time, time.Time, bool) {
@@ -587,33 +557,21 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 		return nil
 	}
 	result := make([]bondCouponProjectionRow, 0)
-	keyPoints := normalizeProjectionPoints(input.KeyRate, calcDate)
-	currentKeyRate := 0.0
-	keyKnown := false
-	if len(keyPoints) > 0 {
-		currentKeyRate = keyPoints[len(keyPoints)-1].Value
-		keyKnown = true
+	var currentKey *float64
+	var forecastRelease, nextMeeting time.Time
+	if input.Path != nil {
+		currentKey = input.Path.CurrentKeyRate
+		forecastRelease = input.Path.ForecastRelease
+		nextMeeting = input.Path.NextMeeting
 	}
-	nextMeeting := input.NextMeeting
-	if !nextMeeting.IsZero() {
-		nextMeeting = dateOnly(nextMeeting)
-		if !nextMeeting.After(calcDate) {
-			nextMeeting = time.Time{}
-		}
-	}
-	var currentKeyPtr *float64
-	if keyKnown {
-		currentKeyPtr = projectionFloatPtr(currentKeyRate)
-	}
-	if input.Forecast == nil {
+	if !input.HasForecast || input.Path == nil {
 		for _, bond := range input.Bonds {
 			result = append(result, projectionFailureRows(calcDate, updatedAt, bond, projectionStatusNoForecast, nil,
-				currentKeyPtr, time.Time{}, nextMeeting)...)
+				currentKey, time.Time{}, nextMeeting)...)
 		}
 		return result
 	}
-	idx := newProjectionIndex(input, currentKeyRate)
-	forecastRelease := input.Forecast.ReleaseDate
+	path := input.Path
 
 	for _, bond := range input.Bonds {
 		coupons := projectionCouponRows(bond.Rows)
@@ -632,10 +590,10 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 		if len(eligible) == 0 {
 			continue
 		}
-		model, failStatus, ok := buildProjectionModel(bond, idx, calcDate)
+		model, failStatus, ok := buildProjectionModel(bond, path, calcDate, input.Extended)
 		if !ok {
 			result = append(result, projectionFailureRows(calcDate, updatedAt, bond, failStatus, &model,
-				currentKeyPtr, forecastRelease, nextMeeting)...)
+				currentKey, forecastRelease, nextMeeting)...)
 			continue
 		}
 		for _, coupon := range eligible {
@@ -643,22 +601,30 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 			end := dateOnly(coupon.CashflowDate)
 			days := daysBetween(start, end)
 			face := projectionFaceAtStart(calcDate, start, bond.FaceValue, bond.Rows)
-			windowStart, windowEnd := start, end
-			effectiveLag := model.lag
-			if model.lag == projectionLagPrevious {
-				if prevStart, prevEnd, ok := projectionPreviousWindow(coupons, start, end); ok {
-					windowStart, windowEnd = prevStart, prevEnd
+			window := model.window
+			var prev *projectionPeriodDates
+			if window == projectionWindowPrevious {
+				if prevStart, prevEnd, found := projectionPreviousWindow(coupons, start, end); found {
+					prev = &projectionPeriodDates{start: prevStart, end: prevEnd}
 				} else {
-					effectiveLag = projectionLagSame
+					window = projectionWindowSame0
 				}
 			}
-			avg, avgOK := idx.average(model.base, windowStart, windowEnd)
+			effective := model
+			effective.window = window
 			row := bondCouponProjectionRow{
 				Date: calcDate, SecID: bond.SecID, CashflowDate: end, PeriodStart: start, PeriodEnd: end,
-				FaceValue: face, BaseIndex: model.base, LagMode: effectiveLag,
+				FaceValue: face, BaseIndex: model.base, LagMode: effective.lagMode(),
+				Window: window, Accrual: model.accrual,
 				HistoryPeriods: clampUint8(model.history), FitErrorPP: model.fitError,
 				Method: model.method, ForecastReleaseDate: forecastRelease,
-				CurrentKeyRate: currentKeyPtr, NextMeetingDate: nextMeeting, UpdatedAt: updatedAt,
+				CurrentKeyRate: currentKey, NextMeetingDate: nextMeeting, UpdatedAt: updatedAt,
+			}
+			ws, we, boundsOK := projectionWindowBounds(path, window, start, end, prev)
+			avg, avgOK := 0.0, false
+			if boundsOK {
+				avg, avgOK = path.windowRate(model.base, model.accrual, ws, we)
+				row.PathConflict = path.windowConflict(ws, we)
 			}
 			if !avgOK || face <= 0 || days <= 0 {
 				row.Status = projectionStatusInsufficientHistory
@@ -702,9 +668,11 @@ func projectionFailureRows(calcDate, updatedAt time.Time, bond projectionBond, s
 			FaceValue: face, Status: status, ForecastReleaseDate: forecastRelease,
 			CurrentKeyRate: currentKeyRate, NextMeetingDate: nextMeeting, UpdatedAt: updatedAt,
 		}
-		if model != nil {
+		if model != nil && model.base != "" {
 			row.BaseIndex = model.base
-			row.LagMode = model.lag
+			row.LagMode = model.lagMode()
+			row.Window = model.window
+			row.Accrual = model.accrual
 			row.HistoryPeriods = clampUint8(model.history)
 			row.FitErrorPP = model.fitError
 			row.Method = model.method

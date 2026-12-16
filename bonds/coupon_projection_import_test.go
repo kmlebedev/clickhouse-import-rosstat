@@ -19,7 +19,7 @@ func TestBondCouponProjectionDDL(t *testing.T) {
 		"period_end Date",
 		"face_value Float64",
 		"base_index LowCardinality(String)",
-		"lag_mode LowCardinality(String)",
+		"lag_mode LowCardinality(String),\n    index_window LowCardinality(String),\n    accrual LowCardinality(String),\n    path_conflict UInt8",
 		"spread_pp Nullable(Float64)",
 		"index_avg_pct Nullable(Float64)",
 		"projected_rate_pct Nullable(Float64)",
@@ -77,10 +77,15 @@ func TestBondCouponProjectionView(t *testing.T) {
 			t.Fatalf("view does not contain %q:\n%s", want, vBondCouponProjection.Select)
 		}
 	}
-	if len(vBondCouponProjection.Columns) < 20 {
-		t.Fatalf("view columns comments = %d, want all 20", len(vBondCouponProjection.Columns))
+	if len(vBondCouponProjection.Columns) < 23 {
+		t.Fatalf("view columns comments = %d, want all 23", len(vBondCouponProjection.Columns))
 	}
-	for _, column := range []string{"date", "secid", "cashflow_date", "base_index", "lag_mode", "spread_pp", "projected_rate_pct", "projected_amount", "status", "fit_error_pp"} {
+	for _, column := range []string{"index_window", "accrual", "path_conflict"} {
+		if !strings.Contains(vBondCouponProjection.Select, "p."+column) {
+			t.Fatalf("view does not select %q", column)
+		}
+	}
+	for _, column := range []string{"date", "secid", "cashflow_date", "base_index", "lag_mode", "index_window", "accrual", "path_conflict", "spread_pp", "projected_rate_pct", "projected_amount", "status", "fit_error_pp"} {
 		if vBondCouponProjection.Columns[column] == "" {
 			t.Fatalf("view column %q has no comment", column)
 		}
@@ -136,5 +141,21 @@ func TestBondCouponProjectionViewUsesLatestSnapshot(t *testing.T) {
 	}
 	if strings.Contains(vBondCouponProjection.Select, "UNION ALL") {
 		t.Fatal("view must stay a single linear select")
+	}
+}
+
+func TestBondCouponProjectionMigrations(t *testing.T) {
+	want := []string{
+		"ALTER TABLE bond_coupon_projection ADD COLUMN IF NOT EXISTS index_window LowCardinality(String) AFTER lag_mode",
+		"ALTER TABLE bond_coupon_projection ADD COLUMN IF NOT EXISTS accrual LowCardinality(String) AFTER index_window",
+		"ALTER TABLE bond_coupon_projection ADD COLUMN IF NOT EXISTS path_conflict UInt8 AFTER accrual",
+	}
+	if len(bondCouponProjectionMigrations) != len(want) {
+		t.Fatalf("migrations = %v", bondCouponProjectionMigrations)
+	}
+	for i := range want {
+		if bondCouponProjectionMigrations[i] != want[i] {
+			t.Fatalf("migration %d = %q, want %q", i, bondCouponProjectionMigrations[i], want[i])
+		}
 	}
 }

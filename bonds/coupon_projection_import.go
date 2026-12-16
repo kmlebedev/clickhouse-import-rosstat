@@ -24,6 +24,9 @@ const bondCouponProjectionDdl = `CREATE TABLE IF NOT EXISTS %s (
     face_value Float64,
     base_index LowCardinality(String),
     lag_mode LowCardinality(String),
+    index_window LowCardinality(String),
+    accrual LowCardinality(String),
+    path_conflict UInt8,
     spread_pp Nullable(Float64),
     index_avg_pct Nullable(Float64),
     projected_rate_pct Nullable(Float64),
@@ -39,13 +42,27 @@ const bondCouponProjectionDdl = `CREATE TABLE IF NOT EXISTS %s (
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (date, secid, cashflow_date)`
 
+// bondCouponProjectionMigrations — колонки пункта 1.15 для таблиц, созданных до него.
+var bondCouponProjectionMigrations = []string{
+	"ALTER TABLE " + bondCouponProjectionTable + " ADD COLUMN IF NOT EXISTS index_window LowCardinality(String) AFTER lag_mode",
+	"ALTER TABLE " + bondCouponProjectionTable + " ADD COLUMN IF NOT EXISTS accrual LowCardinality(String) AFTER index_window",
+	"ALTER TABLE " + bondCouponProjectionTable + " ADD COLUMN IF NOT EXISTS path_conflict UInt8 AFTER accrual",
+}
+
 type bondCouponProjection struct{}
 
 func (s *bondCouponProjection) Name() string { return bondCouponProjectionTable }
 
+// Import строит траекторию индексов (Go) в bond_index_path и считает будущие купоны флоатеров
+// одним INSERT … SELECT (couponProjectionInsertQuery) за текущую дату МСК.
 func (s *bondCouponProjection) Import(ctx context.Context, conn driver.Conn) (count int64, err error) {
 	if err = conn.Exec(ctx, fmt.Sprintf(bondCouponProjectionDdl, bondCouponProjectionTable)); err != nil {
 		return 0, fmt.Errorf("%s: create table: %w", bondCouponProjectionTable, err)
+	}
+	for _, migration := range bondCouponProjectionMigrations {
+		if err = conn.Exec(ctx, migration); err != nil {
+			return 0, fmt.Errorf("%s: migrate: %w", bondCouponProjectionTable, err)
+		}
 	}
 	now := time.Now().In(moscowLocation)
 	calcDate := dateOnly(now)
@@ -59,82 +76,74 @@ func (s *bondCouponProjection) Import(ctx context.Context, conn driver.Conn) (co
 		log.Warnf("%s: v_bond_cashflow_calendar без флоатеров — прогнать moex_bond_cashflows; no-op", bondCouponProjectionTable)
 		return 0, s.publish(ctx, conn)
 	}
-	keyRate, ruonia, err := readProjectionMacro(ctx, conn, calcDate)
+	path, err := buildIndexPathFromDB(ctx, conn, calcDate)
 	if err != nil {
-		return 0, fmt.Errorf("%s: read macro: %w", bondCouponProjectionTable, err)
+		return 0, fmt.Errorf("%s: build index path: %w", bondCouponProjectionTable, err)
 	}
-	forecastRows, err := readKeyRateForecastRows(ctx, conn, calcDate)
+	pathDays, err := writeIndexPath(ctx, conn, path, updatedAt)
 	if err != nil {
-		return 0, fmt.Errorf("%s: read cbr forecast: %w", bondCouponProjectionTable, err)
+		return 0, err
 	}
-	forecast := selectLatestKeyRateForecast(forecastRows, calcDate)
-	if forecast == nil {
-		log.Warnf("%s: нет доступного выпуска v_cbr_mt_forecast key_rate_avg на %s — проекции не строятся",
+	if path.ForecastRelease.IsZero() {
+		log.Warnf("%s: нет доступного выпуска v_cbr_mt_forecast key_rate_avg на %s — проекции не строятся (no_forecast)",
 			bondCouponProjectionTable, calcDate.Format(dateLayout))
 	}
-	nextMeeting, err := readNextKeyRateMeeting(ctx, conn, calcDate)
+	if err = conn.Exec(ctx, couponProjectionInsertQuery(couponProjectionQueryMeta{
+		CalcDate: calcDate, UpdatedAt: updatedAt, CurrentKeyRate: path.CurrentKeyRate, NextMeeting: path.NextMeeting,
+	})); err != nil {
+		return 0, fmt.Errorf("%s: projection SQL: %w", bondCouponProjectionTable, err)
+	}
+	statuses, count, err := readProjectionStatuses(ctx, conn, calcDate)
 	if err != nil {
-		return 0, fmt.Errorf("%s: read events calendar: %w", bondCouponProjectionTable, err)
+		return 0, fmt.Errorf("%s: read statuses: %w", bondCouponProjectionTable, err)
 	}
-
-	rows := projectFloatingCoupons(couponProjectionInput{
-		CalcDate: calcDate, Bonds: bonds,
-		KeyRate: keyRate, Ruonia: ruonia,
-		Forecast: forecast, NextMeeting: nextMeeting,
-	}, updatedAt)
-
-	statuses := make(map[string]int)
-	if len(rows) > 0 {
-		batch, batchErr := conn.PrepareBatch(ctx, bondCouponProjectionInsert)
-		if batchErr != nil {
-			return 0, fmt.Errorf("%s: prepare batch: %w", bondCouponProjectionTable, batchErr)
-		}
-		for _, row := range rows {
-			if err = batch.Append(
-				row.Date,
-				row.SecID,
-				row.CashflowDate,
-				nullableTime(row.PeriodStart),
-				row.PeriodEnd,
-				row.FaceValue,
-				row.BaseIndex,
-				row.LagMode,
-				nullableFloatPtr(row.SpreadPP),
-				nullableFloatPtr(row.IndexAvgPct),
-				nullableFloatPtr(row.ProjectedRatePct),
-				nullableFloatPtr(row.ProjectedAmount),
-				row.HistoryPeriods,
-				nullableFloatPtr(row.FitErrorPP),
-				row.Status,
-				row.Method,
-				nullableTime(row.ForecastReleaseDate),
-				nullableFloatPtr(row.CurrentKeyRate),
-				nullableTime(row.NextMeetingDate),
-				row.UpdatedAt,
-			); err != nil {
-				_ = batch.Abort()
-				return 0, fmt.Errorf("%s: append %s %s: %w", bondCouponProjectionTable, row.SecID, row.CashflowDate.Format(dateLayout), err)
-			}
-			count++
-			statuses[row.Status]++
-		}
-		if err = batch.Send(); err != nil {
-			return 0, fmt.Errorf("%s: send batch: %w", bondCouponProjectionTable, err)
-		}
-	}
-	log.Infof("%s: bonds=%d, rows=%d, statuses=%v, forecast_release=%s, next_meeting=%s",
-		bondCouponProjectionTable, len(bonds), count, statuses, formatOptionalDate(forecastReleaseDate(forecast)), formatOptionalDate(nextMeeting))
+	futuresUsed, conflictYears := indexPathSummary(path)
+	log.Infof("%s: bonds=%d, rows=%d, statuses=%v, path_days=%d, futures_used=%d, conflict_years=%v, forecast_release=%s, next_meeting=%s",
+		bondCouponProjectionTable, len(bonds), count, statuses, pathDays, futuresUsed, conflictYears,
+		formatOptionalDate(path.ForecastRelease), formatOptionalDate(path.NextMeeting))
 	if err = s.publish(ctx, conn); err != nil {
 		return count, err
 	}
 	return count, nil
 }
 
-func forecastReleaseDate(forecast *keyRateForecast) time.Time {
-	if forecast == nil {
-		return time.Time{}
+func readProjectionStatuses(ctx context.Context, conn driver.Conn, calcDate time.Time) (map[string]uint64, int64, error) {
+	rows, err := conn.Query(ctx, `SELECT status, count() FROM `+bondCouponProjectionTable+` FINAL
+WHERE date = ? GROUP BY status`, dateOnly(calcDate))
+	if err != nil {
+		return nil, 0, err
 	}
-	return forecast.ReleaseDate
+	defer func() { _ = rows.Close() }()
+	statuses := make(map[string]uint64)
+	var total int64
+	for rows.Next() {
+		var status string
+		var n uint64
+		if err = rows.Scan(&status, &n); err != nil {
+			return nil, 0, err
+		}
+		statuses[status] = n
+		total += int64(n)
+	}
+	return statuses, total, rows.Err()
+}
+
+// indexPathSummary — число ступеней фьючерсов в траектории и годы с path_conflict (для лога).
+func indexPathSummary(p *indexPath) (int, []int) {
+	futures := 0
+	years := make([]int, 0)
+	seenYear := make(map[int]bool)
+	for i, d := range p.Days {
+		if d.Source == indexPathSourceFutures && (i == 0 || p.Days[i-1].Source != indexPathSourceFutures ||
+			p.Days[i-1].KeyRate != d.KeyRate) {
+			futures++
+		}
+		if d.PathConflict && !seenYear[d.Day.Year()] {
+			seenYear[d.Day.Year()] = true
+			years = append(years, d.Day.Year())
+		}
+	}
+	return futures, years
 }
 
 func formatOptionalDate(t time.Time) string {
@@ -155,7 +164,10 @@ func (s *bondCouponProjection) publish(ctx context.Context, conn driver.Conn) er
 	if !created {
 		return fmt.Errorf("%s: view %s was not created", bondCouponProjectionTable, vBondCouponProjection.Name)
 	}
-	return nil
+	if err = conn.Exec(ctx, fmt.Sprintf(bondIndexPathDdl, bondIndexPathTable)); err != nil {
+		return fmt.Errorf("%s: create table: %w", bondIndexPathTable, err)
+	}
+	return publishIndexPath(ctx, conn)
 }
 
 func readProjectionBonds(ctx context.Context, conn driver.Conn) ([]projectionBond, error) {
@@ -261,25 +273,4 @@ ORDER BY release_date, meeting_date, year`, calcDate)
 		return nil, err
 	}
 	return result, nil
-}
-
-func readNextKeyRateMeeting(ctx context.Context, conn driver.Conn, calcDate time.Time) (time.Time, error) {
-	rows, err := conn.Query(ctx, `SELECT event_date
-FROM v_events_calendar
-WHERE category = 'cbr' AND event_date > ?
-  AND positionCaseInsensitive(title, 'ключевой ставке') > 0
-ORDER BY event_date
-LIMIT 1`, calcDate)
-	if err != nil {
-		return time.Time{}, err
-	}
-	defer func() { _ = rows.Close() }()
-	if !rows.Next() {
-		return time.Time{}, rows.Err()
-	}
-	var eventDate time.Time
-	if err = rows.Scan(&eventDate); err != nil {
-		return time.Time{}, err
-	}
-	return dateOnly(eventDate), rows.Err()
 }

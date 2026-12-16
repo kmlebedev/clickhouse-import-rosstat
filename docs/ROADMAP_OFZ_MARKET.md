@@ -420,6 +420,35 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 
 ---
 
+### `ofz-market/1.15` — Рыночная траектория ставки и SQL-расчёт купонов флоатеров
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P1 |
+| Зависит от | `ofz-market/1.14` (PR #655) |
+| Issue | — |
+| Статус | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-17-bond-index-path-sql-projection-design.md), [plan](superpowers/plans/2026-12-17-bond-index-path-sql-projection.md) |
+
+**Цель.** Заменить траекторию 1.14 (якоря 1 июля по серединам прогноза ЦБ, смещение при
+снижении ставки) рыночной: фьючерсы MOEX KEYRATE на ближайшие заседания, далее прогноз ЦБ,
+подогнанный под средние за год; сохранить её в `bond_index_path` и считать купоны флоатеров
+в ClickHouse одной формулой через накопленный индекс, с окнами со сдвигом на 5/7 рабочих
+дней и сложным процентом для «Индекса RUONIA».
+
+**Критерий приёмки.** `bond_index_path` + `v_bond_index_path` (комментарии, каталог, грант,
+`mcp-check`); `bond_coupon_projection` пишется SQL (`index_window`, `accrual`,
+`path_conflict`), совпадение с Go-эталоном (`BOND_SQL_PARITY=1`); средняя траектории за
+годы хвоста без конфликта = середина диапазона ЦБ ± 0.01 п.п.; backtest не хуже 1.14 и
+≤ 0.25 п.п.; контрольные 29023/29024/29010 ≤ 0.1 п.п.; контракт `bond_yield` не меняется;
+`make all`, `make docs-check`.
+
+**Не делать.** Не считать траекторию прогнозом или рекомендацией; не использовать данные
+после даты расчёта; не моделировать капы/флоры, step-up и праздники.
+
+---
+
 ## 5. Данные и витрины
 
 | Объект | Тип | Назначение |
@@ -500,5 +529,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
 | `ofz-market/1.14` | 🔶 In Review — PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) |
+| `ofz-market/1.15` | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.

@@ -257,20 +257,21 @@ var vBondCouponProjection = util.View{
 	Name:   "v_bond_coupon_projection",
 	Tables: []string{bondCouponProjectionTable},
 	Select: `SELECT p.date, p.secid, p.cashflow_date, p.period_start, p.period_end, p.face_value,
-       p.base_index, p.lag_mode, p.spread_pp, p.index_avg_pct, p.projected_rate_pct, p.projected_amount,
+       p.base_index, p.lag_mode, p.index_window, p.accrual, p.path_conflict,
+       p.spread_pp, p.index_avg_pct, p.projected_rate_pct, p.projected_amount,
        p.history_periods, p.fit_error_pp, p.status, p.method,
        p.forecast_release_date, p.current_key_rate, p.next_meeting_date, p.updated_at
 FROM bond_coupon_projection AS p FINAL
 INNER JOIN (
     SELECT max(date) AS date FROM bond_coupon_projection FINAL
 ) AS l ON p.date = l.date`,
-	Comment: "Расчётные (прогнозные) будущие купоны флоатеров на дату снимка date: траектория ключевой " +
-		"ставки строится из фактического cbr_key_rate до даты расчёта, удержания текущей ставки до " +
-		"следующего заседания ЦБ и последнего доступного на дату выпуска v_cbr_mt_forecast " +
-		"(key_rate_avg, середина диапазона, линейные якоря на 1 июля); для базы RUONIA — фактический " +
-		"cbr_ruania_ruo до даты расчёта и ключевая ставка плюс медианный спред после неё. Спред выпуска " +
-		"калибруется по известным прошлым купонам (lag_mode same/previous). Это оценка, а не " +
-		"гарантированный купон и не инвестиционная рекомендация; в расчёт доходности идут только строки " +
+	Comment: "Расчётные (прогнозные) будущие купоны флоатеров на дату снимка date. Траектория индексов — " +
+		"v_bond_index_path: факт cbr_key_rate/cbr_ruania_ruo до даты расчёта, далее уровни фьючерсов MOEX KEYRATE " +
+		"на ближайшие заседания ЦБ и прогноз v_cbr_mt_forecast key_rate_avg (винтаж ≤ date), подогнанный под " +
+		"средние за год. Купон считается в SQL одной формулой через накопленный индекс: avg за окно " +
+		"(index_window: same_0/same_5/same_7 — период со сдвигом на 0/5/7 рабочих дней, previous — предыдущий " +
+		"период; accrual: simple/compound) плюс спред выпуска, откалиброванный по известным купонам. Это оценка, " +
+		"а не гарантированный купон и не инвестиционная рекомендация; в расчёт доходности идут только строки " +
 		"status='ok'.",
 	Columns: map[string]string{
 		"date":                  "Дата снимка расчёта (МСК), не дата купона",
@@ -280,7 +281,10 @@ INNER JOIN (
 		"period_end":            "Конец купонного периода (равен cashflow_date)",
 		"face_value":            "Номинал (остаток после амортизаций) на начало купонного периода, валюта выпуска",
 		"base_index":            "База купона: key_rate — ключевая ставка ЦБ; ruonia — RUONIA; пусто — база не определена",
-		"lag_mode":              "same — средний индекс текущего периода; previous — предыдущего периода (как у части ОФЗ-ПК)",
+		"lag_mode":              "same — окно в пределах текущего периода (index_window same_0/same_5/same_7); previous — предыдущий период (как у части ОФЗ-ПК)",
+		"index_window":          "Окно индекса: same_0 — купонный период; same_5/same_7 — период со сдвигом на 5/7 рабочих дней назад (как у новых ОФЗ-ПК); previous — предыдущий купонный период; пусто — модели нет",
+		"accrual":               "Начисление индекса за окно: simple — простая средняя; compound — сложный процент (выпуски на «Индекс RUONIA»); пусто — модели нет",
+		"path_conflict":         "1 — окно купона задевает год траектории, где подгонка под прогноз ЦБ отключена (конфликт с фьючерсами или короткий остаток года); 0 — нет",
 		"spread_pp":             "Спред купона к индексу, п.п.: медиана по известным купонам выпуска; NULL — не откалиброван",
 		"index_avg_pct":         "Средний индекс за выбранное окно периода, % годовых (факт до даты расчёта + траектория после)",
 		"projected_rate_pct":    "Расчётная ставка купона: index_avg_pct + spread_pp, % годовых; NULL — проекции нет",
