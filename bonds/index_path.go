@@ -1,6 +1,7 @@
 package bonds
 
 import (
+	"errors"
 	"math"
 	"sort"
 	"time"
@@ -267,4 +268,209 @@ func keyRateSteps(calcDate time.Time, currentKey float64, meetings []keyRateMeet
 		i = j
 	}
 	return steps
+}
+
+const (
+	projectionAccrualSimple   = "simple"
+	projectionAccrualCompound = "compound"
+)
+
+// indexPathStart — начало ряда ключевой ставки ЦБ; раньше траектория не строится.
+var indexPathStart = time.Date(2013, time.September, 13, 0, 0, 0, 0, time.UTC)
+
+type indexPathInput struct {
+	CalcDate time.Time
+	KeyRate  []projectionPoint
+	Ruonia   []projectionPoint
+	Meetings []time.Time // все канонические даты заседаний ЦБ по ключевой ставке
+	Futures  []keyRateFutureQuote
+	Forecast *keyRateForecast // nil — нет прогноза на дату расчёта
+	End      time.Time        // последний день траектории включительно (хранится до End+1)
+}
+
+type indexPathDay struct {
+	Day           time.Time
+	KeyRate       float64
+	Ruonia        float64
+	Source        string
+	PathConflict  bool
+	IsBusinessDay bool
+	BDIndex       uint32
+	// Накопленные индексы на начало дня: Σ_{t<Day} r(t)/100/365 и Σ_{t<Day} ln(1 + r(t)/100/365).
+	CumKey, CumRuonia, CumLogKey, CumLogRuonia float64
+}
+
+type indexPath struct {
+	CalcDate        time.Time
+	ForecastRelease time.Time // zero — прогноза нет
+	CurrentKeyRate  *float64
+	NextMeeting     time.Time // первое заседание строго после CalcDate
+	Days            []indexPathDay
+}
+
+func isWeekday(d time.Time) bool {
+	return d.Weekday() != time.Saturday && d.Weekday() != time.Sunday
+}
+
+// buildIndexPath строит непрерывную дневную траекторию от старта ряда до End+1 включительно.
+func buildIndexPath(in indexPathInput) (*indexPath, error) {
+	calc := dateOnly(in.CalcDate)
+	key := normalizeProjectionPoints(in.KeyRate, calc)
+	ruo := normalizeProjectionPoints(in.Ruonia, calc)
+	if len(key) == 0 {
+		return nil, errors.New("bond_index_path: нет ни одной точки ключевой ставки на дату расчёта")
+	}
+	start := indexPathStart
+	if key[0].Date.After(start) {
+		start = key[0].Date
+	}
+	if len(ruo) > 0 && ruo[0].Date.After(start) {
+		start = ruo[0].Date
+	}
+	end := dateOnly(in.End)
+	if end.Before(calc) {
+		end = calc
+	}
+	last := end.AddDate(0, 0, 1)
+	current := key[len(key)-1].Value
+	meetings := futureMeetings(calc, in.Meetings, last)
+	steps := keyRateSteps(calc, current, meetings, in.Futures, in.Forecast, last)
+	spread := trailingRuoniaSpread(key, ruo, calc, projectionRuoniaSpreadWindow)
+	ruoDates := make(map[time.Time]bool, len(ruo))
+	for _, p := range ruo {
+		ruoDates[p.Date] = true
+	}
+
+	path := &indexPath{CalcDate: calc, CurrentKeyRate: projectionFloatPtr(current)}
+	if in.Forecast != nil {
+		path.ForecastRelease = dateOnly(in.Forecast.ReleaseDate)
+	}
+	for _, m := range meetings {
+		if m.Date.After(calc) {
+			path.NextMeeting = m.Date
+			break
+		}
+	}
+	path.Days = make([]indexPathDay, 0, daysBetween(start, last)+1)
+	var bd uint32
+	var cumKey, cumRuo, cumLogKey, cumLogRuo float64
+	for d := start; !d.After(last); d = d.AddDate(0, 0, 1) {
+		day := indexPathDay{Day: d, CumKey: cumKey, CumRuonia: cumRuo, CumLogKey: cumLogKey, CumLogRuonia: cumLogRuo}
+		if !d.After(calc) {
+			day.KeyRate, _ = projectionActualAt(key, d)
+			r, ok := projectionActualAt(ruo, d)
+			if !ok {
+				r = day.KeyRate + spread
+			}
+			day.Ruonia = r
+			day.Source = indexPathSourceActual
+			day.IsBusinessDay = ruoDates[d]
+		} else {
+			level, step, ok := stepLevelOn(steps, current, d)
+			day.KeyRate = level
+			day.Ruonia = level + spread
+			day.Source = indexPathSourceHold
+			if ok {
+				day.Source = step.Source
+				day.PathConflict = step.Conflict
+			}
+			day.IsBusinessDay = isWeekday(d)
+		}
+		if day.IsBusinessDay {
+			bd++
+		}
+		day.BDIndex = bd
+		path.Days = append(path.Days, day)
+		cumKey += day.KeyRate / 100 / projectionDaysInYear
+		cumRuo += day.Ruonia / 100 / projectionDaysInYear
+		cumLogKey += math.Log1p(day.KeyRate / 100 / projectionDaysInYear)
+		cumLogRuo += math.Log1p(day.Ruonia / 100 / projectionDaysInYear)
+	}
+	return path, nil
+}
+
+func (p *indexPath) dayIndex(d time.Time) (int, bool) {
+	if p == nil || len(p.Days) == 0 {
+		return 0, false
+	}
+	idx := daysBetween(p.Days[0].Day, dateOnly(d))
+	if idx < 0 || idx >= len(p.Days) {
+		return 0, false
+	}
+	return idx, true
+}
+
+func (p *indexPath) day(d time.Time) (indexPathDay, bool) {
+	idx, ok := p.dayIndex(d)
+	if !ok {
+		return indexPathDay{}, false
+	}
+	return p.Days[idx], true
+}
+
+// shiftBusinessDays — рабочий день на n раньше d; для нерабочего d отсчёт идёт от ближайшего
+// предыдущего рабочего дня. n = 0 возвращает сам d.
+func (p *indexPath) shiftBusinessDays(d time.Time, n int) (time.Time, bool) {
+	day, ok := p.day(d)
+	if !ok {
+		return time.Time{}, false
+	}
+	if n == 0 {
+		return day.Day, true
+	}
+	target := int64(day.BDIndex) - int64(n)
+	if target < 1 {
+		return time.Time{}, false
+	}
+	idx := sort.Search(len(p.Days), func(i int) bool { return int64(p.Days[i].BDIndex) >= target })
+	if idx >= len(p.Days) || !p.Days[idx].IsBusinessDay {
+		return time.Time{}, false
+	}
+	return p.Days[idx].Day, true
+}
+
+// windowRate — средняя ставка индекса за окно [start, end), % годовых: простое начисление —
+// (cum(e) − cum(s))·365/D·100, сложное — (exp(cumLog(e) − cumLog(s)) − 1)·365/D·100.
+func (p *indexPath) windowRate(base, accrual string, start, end time.Time) (float64, bool) {
+	si, ok := p.dayIndex(start)
+	if !ok {
+		return 0, false
+	}
+	ei, ok := p.dayIndex(end)
+	if !ok || ei <= si {
+		return 0, false
+	}
+	s, e := p.Days[si], p.Days[ei]
+	var simple, logSum float64
+	switch base {
+	case projectionBaseKeyRate:
+		simple, logSum = e.CumKey-s.CumKey, e.CumLogKey-s.CumLogKey
+	case projectionBaseRuonia:
+		simple, logSum = e.CumRuonia-s.CumRuonia, e.CumLogRuonia-s.CumLogRuonia
+	default:
+		return 0, false
+	}
+	days := float64(ei - si)
+	switch accrual {
+	case projectionAccrualSimple:
+		return simple * projectionDaysInYear / days * projectionPercentMultiplier, true
+	case projectionAccrualCompound:
+		return math.Expm1(logSum) * projectionDaysInYear / days * projectionPercentMultiplier, true
+	default:
+		return 0, false
+	}
+}
+
+// windowConflict — задевает ли окно [start, end) дни с path_conflict.
+func (p *indexPath) windowConflict(start, end time.Time) bool {
+	si, ok := p.dayIndex(start)
+	if !ok {
+		return false
+	}
+	for i := si; i < len(p.Days) && p.Days[i].Day.Before(dateOnly(end)); i++ {
+		if p.Days[i].PathConflict {
+			return true
+		}
+	}
+	return false
 }

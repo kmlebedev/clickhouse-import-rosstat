@@ -1,6 +1,7 @@
 package bonds
 
 import (
+	"math"
 	"testing"
 	"time"
 )
@@ -278,5 +279,197 @@ func TestKeyRateStepsNoForecast(t *testing.T) {
 				t.Fatalf("step %+v, want hold at 15.5 without forecast", st)
 			}
 		}
+	}
+}
+
+func weekdaysPoints(from, to time.Time, value func(time.Time) float64) []projectionPoint {
+	var out []projectionPoint
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+			continue
+		}
+		out = append(out, projectionPoint{Date: d, Value: value(d)})
+	}
+	return out
+}
+
+func testDecemberPathInput() indexPathInput {
+	calc := date(2026, time.December, 17)
+	keyOn := func(d time.Time) float64 {
+		if d.Before(date(2026, time.December, 10)) {
+			return 16
+		}
+		return 15.5
+	}
+	return indexPathInput{
+		CalcDate: calc,
+		KeyRate: []projectionPoint{
+			{Date: date(2026, time.December, 1), Value: 16},
+			{Date: date(2026, time.December, 10), Value: 15.5},
+		},
+		Ruonia:   weekdaysPoints(date(2026, time.December, 1), calc, func(d time.Time) float64 { return keyOn(d) - 0.2 }),
+		Meetings: testCanonicalMeetings(),
+		Futures:  []keyRateFutureQuote{testFuture(date(2026, time.December, 18), 15.0, 5)},
+		End:      date(2027, time.March, 31),
+	}
+}
+
+func mustPathDay(t *testing.T, p *indexPath, d time.Time) indexPathDay {
+	t.Helper()
+	day, ok := p.day(d)
+	if !ok {
+		t.Fatalf("day %s not in path", d.Format(dateLayout))
+	}
+	return day
+}
+
+func TestBuildIndexPathActualThenSteps(t *testing.T) {
+	p, err := buildIndexPath(testDecemberPathInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.Days[0].Day.Equal(date(2026, time.December, 1)) {
+		t.Fatalf("path start = %s, want 2026-12-01", p.Days[0].Day.Format(dateLayout))
+	}
+	if last := p.Days[len(p.Days)-1].Day; !last.Equal(date(2027, time.April, 1)) {
+		t.Fatalf("path end = %s, want End+1 = 2027-04-01", last.Format(dateLayout))
+	}
+	for i := 1; i < len(p.Days); i++ {
+		if daysBetween(p.Days[i-1].Day, p.Days[i].Day) != 1 {
+			t.Fatalf("path not continuous at %s", p.Days[i].Day.Format(dateLayout))
+		}
+	}
+	cases := []struct {
+		day    time.Time
+		key    float64
+		source string
+	}{
+		{date(2026, time.December, 5), 16, indexPathSourceActual},
+		{date(2026, time.December, 12), 15.5, indexPathSourceActual},
+		{date(2026, time.December, 18), 15.5, indexPathSourceHold},
+		{date(2026, time.December, 21), 15.0, indexPathSourceFutures},
+	}
+	for _, tc := range cases {
+		d := mustPathDay(t, p, tc.day)
+		if !almostEqual(d.KeyRate, tc.key, 1e-12) || d.Source != tc.source {
+			t.Fatalf("%s: key %.4f source %s, want %.4f %s", tc.day.Format(dateLayout), d.KeyRate, d.Source, tc.key, tc.source)
+		}
+	}
+	if p.CurrentKeyRate == nil || !almostEqual(*p.CurrentKeyRate, 15.5, 1e-12) {
+		t.Fatalf("current key rate = %v, want 15.5", p.CurrentKeyRate)
+	}
+	if !p.NextMeeting.Equal(date(2026, time.December, 18)) {
+		t.Fatalf("next meeting = %s, want 2026-12-18", p.NextMeeting.Format(dateLayout))
+	}
+	if !p.ForecastRelease.IsZero() {
+		t.Fatalf("forecast release = %s, want zero without forecast", p.ForecastRelease.Format(dateLayout))
+	}
+}
+
+func TestBuildIndexPathRuoniaFuture(t *testing.T) {
+	p, err := buildIndexPath(testDecemberPathInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []time.Time{date(2026, time.December, 18), date(2027, time.February, 1)} {
+		day := mustPathDay(t, p, d)
+		if !almostEqual(day.Ruonia, day.KeyRate-0.2, 1e-12) {
+			t.Fatalf("%s: ruonia %.4f, want key %.4f − 0.2", d.Format(dateLayout), day.Ruonia, day.KeyRate)
+		}
+	}
+}
+
+func TestBuildIndexPathBusinessDays(t *testing.T) {
+	p, err := buildIndexPath(testDecemberPathInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fri := mustPathDay(t, p, date(2026, time.December, 4))
+	sat := mustPathDay(t, p, date(2026, time.December, 5))
+	mon := mustPathDay(t, p, date(2026, time.December, 7))
+	if !fri.IsBusinessDay || sat.IsBusinessDay || !mon.IsBusinessDay {
+		t.Fatalf("business flags fri/sat/mon = %v/%v/%v", fri.IsBusinessDay, sat.IsBusinessDay, mon.IsBusinessDay)
+	}
+	if sat.BDIndex != fri.BDIndex || mon.BDIndex != fri.BDIndex+1 {
+		t.Fatalf("bd_index fri/sat/mon = %d/%d/%d", fri.BDIndex, sat.BDIndex, mon.BDIndex)
+	}
+	if mustPathDay(t, p, date(2026, time.December, 19)).IsBusinessDay || !mustPathDay(t, p, date(2026, time.December, 21)).IsBusinessDay {
+		t.Fatal("future business days must be Mon–Fri")
+	}
+	got, ok := p.shiftBusinessDays(date(2026, time.December, 20), 5)
+	if !ok || !got.Equal(date(2026, time.December, 11)) {
+		t.Fatalf("shift(Sun 2026-12-20, 5) = %s %v, want 2026-12-11", got.Format(dateLayout), ok)
+	}
+	if got, ok := p.shiftBusinessDays(date(2026, time.December, 20), 0); !ok || !got.Equal(date(2026, time.December, 20)) {
+		t.Fatalf("shift(n=0) = %s %v, want same day", got.Format(dateLayout), ok)
+	}
+	if _, ok := p.shiftBusinessDays(date(2026, time.December, 2), 5); ok {
+		t.Fatal("shift before path start must fail")
+	}
+}
+
+func TestBuildIndexPathCumulative(t *testing.T) {
+	p, err := buildIndexPath(indexPathInput{
+		CalcDate: date(2026, time.March, 1),
+		KeyRate:  []projectionPoint{{Date: date(2026, time.January, 1), Value: 10}},
+		Ruonia:   []projectionPoint{{Date: date(2026, time.January, 1), Value: 10}},
+		End:      date(2026, time.June, 30),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, e := date(2026, time.April, 1), date(2026, time.May, 1)
+	ds, de := mustPathDay(t, p, s), mustPathDay(t, p, e)
+	if !almostEqual(de.CumKey-ds.CumKey, 30*0.10/365, 1e-12) {
+		t.Fatalf("cum key diff = %.15f", de.CumKey-ds.CumKey)
+	}
+	if got, ok := p.windowRate(projectionBaseKeyRate, projectionAccrualSimple, s, e); !ok || !almostEqual(got, 10, 1e-9) {
+		t.Fatalf("simple window rate = %.12f %v, want 10", got, ok)
+	}
+	want := (math.Pow(1+0.1/365, 30) - 1) * 365 / 30 * 100
+	if got, ok := p.windowRate(projectionBaseRuonia, projectionAccrualCompound, s, e); !ok || !almostEqual(got, want, 1e-9) {
+		t.Fatalf("compound window rate = %.12f %v, want %.12f", got, ok, want)
+	}
+}
+
+func TestIndexPathWindowOutside(t *testing.T) {
+	p, err := buildIndexPath(testDecemberPathInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.windowRate(projectionBaseKeyRate, projectionAccrualSimple, date(2026, time.November, 20), date(2026, time.December, 20)); ok {
+		t.Fatal("window starting before path must fail")
+	}
+	if _, ok := p.windowRate(projectionBaseKeyRate, projectionAccrualSimple, date(2027, time.March, 1), date(2027, time.April, 2)); ok {
+		t.Fatal("window ending after End+1 must fail")
+	}
+	if _, ok := p.windowRate(projectionBaseKeyRate, projectionAccrualSimple, date(2027, time.March, 1), date(2027, time.April, 1)); !ok {
+		t.Fatal("window ending at End+1 must succeed")
+	}
+}
+
+func TestBuildIndexPathConflictPropagates(t *testing.T) {
+	in := testDecemberPathInput()
+	in.Futures = []keyRateFutureQuote{
+		testFuture(date(2026, time.December, 18), 13.0, 10),
+		testFuture(date(2027, time.February, 12), 12.0, 10),
+	}
+	in.Forecast = &keyRateForecast{ReleaseDate: date(2026, time.November, 5), Years: map[int]float64{2027: 14.0}}
+	in.End = date(2027, time.December, 31)
+	p, err := buildIndexPath(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mustPathDay(t, p, date(2027, time.June, 1)).PathConflict {
+		t.Fatal("2027-06-01 must carry path_conflict")
+	}
+	if !p.windowConflict(date(2027, time.May, 1), date(2027, time.June, 1)) {
+		t.Fatal("window in conflict year must report conflict")
+	}
+	if p.windowConflict(date(2026, time.December, 1), date(2026, time.December, 15)) {
+		t.Fatal("actual window must not report conflict")
+	}
+	if !p.ForecastRelease.Equal(date(2026, time.November, 5)) {
+		t.Fatalf("forecast release = %s", p.ForecastRelease.Format(dateLayout))
 	}
 }
