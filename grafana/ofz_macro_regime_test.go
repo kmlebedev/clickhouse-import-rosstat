@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"unicode"
@@ -97,5 +98,46 @@ func TestOfzMacroRegimeNoVerdicts(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// TestOfzMacroRegimeStatsNeutral: у плиток один нейтральный порог и без окраски значения — иначе
+// Grafana подставит свой светофор (зелёный / красный от 80), то есть цветовой вердикт.
+func TestOfzMacroRegimeStatsNeutral(t *testing.T) {
+	d := builtOfzMacroRegime(t)
+	for _, id := range []uint32{1, 2, 3} {
+		p := panelByID(t, d, id)
+		th := p.FieldConfig.Defaults.Thresholds
+		if th == nil || len(th.Steps) != 1 || th.Steps[0].Value != nil {
+			t.Fatalf("плитка %q: нужен один базовый порог, есть %+v", panelTitle(p), th)
+		}
+		raw, err := json.Marshal(p.Options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), `"colorMode":"none"`) {
+			t.Fatalf("плитка %q: colorMode не none: %s", panelTitle(p), raw)
+		}
+	}
+}
+
+// TestOfzMacroRegimeTexts: рост премии — длинный конец дешевеет (доходность вверх, цена вниз);
+// никаких утверждений о том, что что-то «предшествует» развороту; описание вклада фьючерсов
+// говорит, с чем они сравниваются на самом деле.
+func TestOfzMacroRegimeTexts(t *testing.T) {
+	d := builtOfzMacroRegime(t)
+	if desc := optionalString(panelByID(t, d, 2).Description); !strings.Contains(desc, "дешевеет") || strings.Contains(desc, "дорожает") {
+		t.Fatalf("панель 2: %q", desc)
+	}
+	for _, p := range panelsOf(d) {
+		if strings.Contains(optionalString(p.Description), "предшеству") {
+			t.Fatalf("панель %q: утверждение об опережении разворота", panelTitle(p))
+		}
+	}
+	if desc := optionalString(panelByID(t, d, 12).Description); !strings.Contains(desc, "до конца текущего года") {
+		t.Fatalf("панель 12: %q", desc)
+	}
+	if desc := optionalString(panelByID(t, d, 4).Description); !strings.Contains(desc, "январ") {
+		t.Fatalf("панель 4: %q", desc)
 	}
 }

@@ -23,34 +23,42 @@ func macroRegimeDynamicSQL() string {
 	return b.String()
 }
 
-const macroRegimeBaseSQL = `SELECT g.month AS month, g.date AS date,
-       tp.term_premium_10y AS term_premium_10y, tp.term_premium_5y AS term_premium_5y,
-       tp.term_premium_2y AS term_premium_2y, tp.expected_10y AS expected_10y, tp.ofz_10y AS ofz_10y,
-       tp.held_share_10y AS held_share_10y, tp.forecast_horizon_year AS forecast_horizon_year,
+// macroRegimeGridSQL — месячная сетка с 2013-09: дата строки — последний будний день месяца или
+// «сегодня» (today — SQL-выражение даты) для незакрытого месяца.
+func macroRegimeGridSQL(today string) string {
+	return `SELECT month, date, toUInt16(toYear(date) + 1) AS next_year, addMonths(date, -3) AS date_3m, 1 AS _one
+    FROM (
+        SELECT month, least(` + today + `, toLastDayOfMonth(month)) AS d0,
+               d0 - multiIf(toDayOfWeek(d0) = 6, 1, toDayOfWeek(d0) = 7, 2, 0) AS date
+        FROM (
+            SELECT arrayJoin(arrayMap(i -> addMonths(toDate('2013-09-01'), i),
+                   range(toUInt32(dateDiff('month', toDate('2013-09-01'), toStartOfMonth(` + today + `)) + 1)))) AS month
+        )
+    )
+    WHERE date >= month`
+}
+
+var macroRegimeBaseSQL = `SELECT g.month AS month, g.date AS date,
+       if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.term_premium_10y) AS term_premium_10y, if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.term_premium_5y) AS term_premium_5y,
+       if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.term_premium_2y) AS term_premium_2y, if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.expected_10y) AS expected_10y, if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.ofz_10y) AS ofz_10y,
+       if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.held_share_10y) AS held_share_10y, if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.forecast_horizon_year) AS forecast_horizon_year,
        if(dateDiff('day', s.sdate, g.date) > 10, NULL, s.ofz_1y) AS ofz_1y,
        if(dateDiff('day', s.sdate, g.date) > 10, NULL, s.slope_10y_1y_pp) AS slope_10y_1y_pp,
        if(dateDiff('day', s.sdate, g.date) > 10, NULL, s.ofz_10y_minus_key_rate_pp) AS ofz_10y_minus_key_rate_pp,
        if(dateDiff('day', s.sdate, g.date) > 10, NULL, s.real_yield_10y_pp) AS real_yield_10y_pp,
-       s.key_rate AS key_rate, s.inflation_yoy AS inflation_yoy,
+       k.key_rate AS key_rate,
+       if(dateDiff('day', s.sdate, g.date) > 10, NULL, s.inflation_yoy) AS inflation_yoy,
        e.infl_exp AS infl_exp_households,
        fc.mid AS cbr_cpi_next_year_mid, fc.mid - fc3.mid AS cbr_cpi_revision_3m_pp,
        fk.mid AS cbr_key_rate_next_year_mid, fk.mid - fk3.mid AS cbr_key_rate_revision_3m_pp,
-       tp.futures_vs_forecast_pp AS futures_vs_forecast_pp,
+       if(dateDiff('day', tp.date, g.date) > 10, NULL, tp.futures_vs_forecast_pp) AS futures_vs_forecast_pp,
        a.placed_bn AS auction_placed_bn, a.demand_to_placed AS auction_demand_to_placed,
        a.cutoff_spread AS auction_cutoff_minus_secondary_pp
 FROM (
-    SELECT month, date, toUInt16(toYear(date) + 1) AS next_year, addMonths(date, -3) AS date_3m, 1 AS _one
-    FROM (
-        SELECT month, least(today(), toLastDayOfMonth(month)) AS d0,
-               d0 - multiIf(toDayOfWeek(d0) = 6, 1, toDayOfWeek(d0) = 7, 2, 0) AS date
-        FROM (
-            SELECT arrayJoin(arrayMap(i -> addMonths(toDate('2013-09-01'), i),
-                   range(toUInt32(dateDiff('month', toDate('2013-09-01'), toStartOfMonth(today())) + 1)))) AS month
-        )
-    )
+` + macroRegimeGridSQL("today()") + `
 ) AS g
 LEFT JOIN (
-    SELECT month,
+    SELECT month, max(date) AS date,
            maxIf(term_premium_pp, tenor = 10) AS term_premium_10y,
            maxIf(term_premium_pp, tenor = 5) AS term_premium_5y,
            maxIf(term_premium_pp, tenor = 2) AS term_premium_2y,
@@ -65,9 +73,13 @@ LEFT JOIN (
 ) AS tp ON tp.month = g.month
 ASOF LEFT JOIN (
     SELECT date AS sdate, ofz_1y, slope_10y_1y_pp, ofz_10y_minus_key_rate_pp, real_yield_10y_pp,
-           toNullable(toFloat64(key_rate)) AS key_rate, inflation_yoy, 1 AS _one
+           inflation_yoy, 1 AS _one
     FROM v_ofz_signal
 ) AS s ON g._one = s._one AND g.date >= s.sdate
+ASOF LEFT JOIN (
+    SELECT date AS kdate, toNullable(toFloat64(value)) AS key_rate, 1 AS _one
+    FROM v_cbr_macro WHERE series = 'cbr_key_rate'
+) AS k ON g._one = k._one AND g.date >= k.kdate
 ASOF LEFT JOIN (
     SELECT date AS edate, toNullable(toFloat64(value)) AS infl_exp, 1 AS _one
     FROM cbr_infl_exp FINAL WHERE name = 'ожидаемая инфляция'
@@ -108,7 +120,11 @@ var vOfzMacroRegime = util.View{
 		"фьючерсы MOEX KEYRATE, прогноз ЦБ key_rate_avg, подогнанный под средние за год; после горизонта прогноза — " +
 		"середина последнего года) и подтверждающие метрики: кривая, инфляция и ожидания, прогноз ЦБ и его " +
 		"пересмотры, аукционы Минфина. Строка — месяц с 2013-09; премия — с 2024-02 (первый выпуск прогноза ЦБ). " +
-		"Всё «на дату», перцентили — только по прошлым месяцам. Оговорка: календарь заседаний ЦБ читается без as-of " +
+		"Всё «на дату», перцентили — только по прошлым месяцам. Методические скачки ожидаемой доходности и премии: " +
+		"смена последнего года прогноза ЦБ (forecast_horizon_year, обычно в июле) и январь — заседания текущего " +
+		"года, не покрытые фьючерсами, траектория держит на текущей ставке, а с января тот же прогноз начинает " +
+		"действовать на весь следующий год (до 2026-09 фьючерсов нет, скачок ~0.2 п.п. на 10 лет и до 0.6 п.п. " +
+		"на 2 года). Оговорка: календарь заседаний ЦБ читается без as-of " +
 		"фильтра (расписание публикуется заранее). Это состояние метрик, не сигнал и не инвестиционная рекомендация.",
 	Columns: macroRegimeColumnComments(),
 }
@@ -120,7 +136,7 @@ func macroRegimeColumnComments() map[string]string {
 		"term_premium_10y":                  "Премия за срок 10 лет, п.п.: КБД 10л минус ожидаемая эффективная доходность ключевой ставки на 10 лет; NULL до 2024-02 или если КБД старше 10 дней",
 		"term_premium_5y":                   "Премия за срок 5 лет, п.п. (то же правило)",
 		"term_premium_2y":                   "Премия за срок 2 года, п.п. (то же правило)",
-		"expected_10y":                      "Ожидаемая эффективная доходность ключевой ставки на 10 лет по траектории на дату, %",
+		"expected_10y":                      "Ожидаемая эффективная доходность ключевой ставки на 10 лет по траектории на дату, %; до конца текущего года без фьючерсов — текущая ставка (январский методический скачок)",
 		"ofz_10y":                           "КБД ЦБ 10 лет на дату снимка (не старше 10 дней), %",
 		"held_share_10y":                    "Доля окна 10 лет за горизонтом прогноза ЦБ (там ставка — допущение «середина последнего года»), 0–1",
 		"forecast_horizon_year":             "Последний год выпуска прогноза ЦБ на дату; его смена сдвигает длинный якорь — методический, а не рыночный скачок",
@@ -128,14 +144,14 @@ func macroRegimeColumnComments() map[string]string {
 		"slope_10y_1y_pp":                   "Наклон КБД 10л − 1г, п.п. (NULL, если КБД старше 10 дней)",
 		"ofz_10y_minus_key_rate_pp":         "КБД 10л минус ключевая ставка, п.п.; заменитель премии за срок до 2024 (NULL, если КБД старше 10 дней)",
 		"real_yield_10y_pp":                 "КБД 10л минус ИПЦ г/г на дату публикации, п.п. (NULL, если КБД старше 10 дней)",
-		"key_rate":                          "Ключевая ставка на дату снимка, %",
-		"inflation_yoy":                     "ИПЦ г/г, известный на дату снимка (по дате публикации), %",
+		"key_rate":                          "Ключевая ставка на дату снимка (последнее решение ЦБ не позже date), %",
+		"inflation_yoy":                     "ИПЦ г/г по дате публикации, известный на дату последней КБД (не старше 10 дней, иначе NULL), %",
 		"infl_exp_households":               "Инфляционные ожидания населения на год вперёд (ЦБ, последний опрос на дату), %",
 		"cbr_cpi_next_year_mid":             "Прогноз ЦБ по инфляции (cpi_avg) на следующий год: середина диапазона из выпуска на дату, %",
 		"cbr_cpi_revision_3m_pp":            "Пересмотр прогноза ЦБ по инфляции того же года за 3 месяца, п.п.",
 		"cbr_key_rate_next_year_mid":        "Прогноз ЦБ по средней ключевой ставке (key_rate_avg) на следующий год: середина диапазона, %",
 		"cbr_key_rate_revision_3m_pp":       "Пересмотр прогноза ЦБ по ставке того же года за 3 месяца, п.п.",
-		"futures_vs_forecast_pp":            "Вклад фьючерсов KEYRATE в ожидания на год: ожидаемая доходность 1 год с фьючерсами минус без них, п.п.; NULL без фьючерсов",
+		"futures_vs_forecast_pp":            "Вклад фьючерсов KEYRATE в ожидания на год: ожидаемая доходность 1 год с фьючерсами минус без них, п.п. Без фьючерсов траектория держит текущую ставку до конца текущего года, поэтому на ближнем горизонте это фьючерсы против удержания ставки, а прогноз ЦБ входит со следующего года; NULL без фьючерсов",
 		"auction_placed_bn":                 "Размещено ОФЗ за месяц (все аукционы, включая ДРПА), млрд руб.",
 		"auction_demand_to_placed":          "Спрос / размещено на основных аукционах месяца (без ДРПА)",
 		"auction_cutoff_minus_secondary_pp": "Отсечка минус вторичка на основных аукционах ОФЗ-ПД месяца, средневзвешенно по объёму, п.п.",
