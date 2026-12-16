@@ -224,11 +224,15 @@ func projectionFaceAtStart(asof, start time.Time, currentFace float64, rows []ca
 			face -= *row.Amount
 		}
 	}
-	if face < 0 {
+	if face < projectionFaceEpsilon {
 		return 0
 	}
 	return face
 }
+
+// projectionFaceEpsilon — остаток номинала ниже этого порога (руб.) — полное погашение: сумма
+// амортизаций в float64 оставляет ±1e-13, знак которого зависит от порядка суммирования.
+const projectionFaceEpsilon = 1e-6
 
 type projectionPeriod struct {
 	start  time.Time

@@ -80,8 +80,9 @@ func sqlWindowRate(base, accrual, ws, we string) string {
 
 // sqlFaceAt — номинал на начало периода s из текущего номинала и амортизаций (projectionFaceAtStart).
 func sqlFaceAt(s string) string {
-	return "greatest(0, face + if(" + s + " < calc, arraySum(arrayMap(x -> if(x.1 > " + s + " AND x.1 <= calc, x.2, 0), am)), " +
+	f := "(face + if(" + s + " < calc, arraySum(arrayMap(x -> if(x.1 > " + s + " AND x.1 <= calc, x.2, 0), am)), " +
 		"-arraySum(arrayMap(x -> if(x.1 > calc AND x.1 <= " + s + ", x.2, 0), am))))"
+	return "if(" + f + " < " + sqlFloat(projectionFaceEpsilon) + ", 0, " + f + ")"
 }
 
 // sqlCandidateGrid — все кандидаты в порядке простоты: (accrual_idx, window_idx, shift, base_idx,

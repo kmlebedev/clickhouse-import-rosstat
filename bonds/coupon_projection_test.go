@@ -549,3 +549,20 @@ func TestOracleExtendedFalseMatches114Candidates(t *testing.T) {
 		t.Fatalf("CPI candidates = %d, want 0", n)
 	}
 }
+
+// Полностью погашенный номинал с плавающим остатком (1000 − 343.4 − 275.21 − 381.39 ≈ 5.7e-14)
+// равен нулю: иначе статус купона зависит от порядка суммирования (SQL ↔ Go, день ко дню).
+func TestProjectionFaceAtStartFullyAmortizedIsZero(t *testing.T) {
+	calc := date(2026, time.December, 17)
+	rows := []cashflowRow{
+		projectionAmort("FULL", date(2027, time.January, 15), 343.4),
+		projectionAmort("FULL", date(2027, time.February, 15), 275.21),
+		projectionAmort("FULL", date(2027, time.March, 3), 381.39),
+	}
+	if face := projectionFaceAtStart(calc, date(2027, time.March, 3), 1000, rows); face != 0 {
+		t.Fatalf("face after full amortization = %g, want exactly 0", face)
+	}
+	if face := projectionFaceAtStart(calc, date(2027, time.February, 15), 1000, rows); math.Abs(face-381.39) > 1e-9 {
+		t.Fatalf("face before last amortization = %g, want 381.39", face)
+	}
+}

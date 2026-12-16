@@ -148,7 +148,13 @@ func parityBonds(t *testing.T, p *indexPath, calc time.Time) []projectionBond {
 		projectionAmort("AMORT", date(2026, time.March, 2), 250),
 		projectionAmort("AMORT", date(2027, time.March, 3), 250),
 	}
+	fullAmort := []cashflowRow{ // остаток 1000 − Σ зависит от порядка суммирования (±1e-13)
+		projectionAmort("FULLAM", date(2027, time.January, 15), 343.4),
+		projectionAmort("FULLAM", date(2027, time.February, 15), 275.21),
+		projectionAmort("FULLAM", date(2027, time.March, 3), 381.39),
+	}
 	specs := []parityBondSpec{
+		{secid: "FULLAM", details: "Ключевая ставка", face: 1000, amort: fullAmort, base: projectionBaseKeyRate, window: projectionWindowSame0, accrual: projectionAccrualSimple, spreads: []float64{1.1}, starts: q, knownUntil: calc},
 		{secid: "KEY0", details: "Ключевая ставка", face: 1000, base: projectionBaseKeyRate, window: projectionWindowSame0, accrual: projectionAccrualSimple, spreads: []float64{1.0}, starts: q, knownUntil: calc},
 		{secid: "RUO7", details: "Ставка RUONIA", face: 1000, base: projectionBaseRuonia, window: projectionWindowSame7, accrual: projectionAccrualSimple, spreads: []float64{0.5}, starts: q, knownUntil: calc},
 		{secid: "PREV", details: "Ставка RUONIA", face: 1000, base: projectionBaseRuonia, window: projectionWindowPrevious, accrual: projectionAccrualSimple, spreads: []float64{1.2}, starts: q, knownUntil: calc},
