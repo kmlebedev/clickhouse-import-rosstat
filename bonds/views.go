@@ -287,7 +287,7 @@ INNER JOIN (
 		"projected_amount":      "Расчётная сумма купона на одну облигацию, валюта выпуска: face × rate × дни / 365; NULL — проекции нет",
 		"history_periods":       "Число известных прошлых купонов, использованных для калибровки (до 8); 0 — fallback по coupon_percent",
 		"fit_error_pp":          "Медиана абсолютных отклонений спреда от медианы, п.п.; выше 0.75 — status='high_error'; NULL — нет оценки",
-		"status":                "ok — проекция пригодна для расчёта; unsupported_base — ИПЦ/неподдержанная база; insufficient_history — мало данных; high_error — разброс спреда выше порога; no_forecast — нет выпуска прогноза ЦБ на дату",
+		"status":                "ok — проекция пригодна для расчёта; unsupported_base — ИПЦ/неподдержанная база; insufficient_history — мало данных; high_error — разброс спреда выше порога или неположительная расчётная ставка/сумма; no_forecast — нет выпуска прогноза ЦБ на дату",
 		"method":                "history — калибровка по известным купонам; coupon_percent — fallback по текущей ставке снимка MOEX",
 		"forecast_release_date": "Дата выпуска v_cbr_mt_forecast, использованного для траектории (≤ date); NULL — не использовался",
 		"current_key_rate":      "Ключевая ставка на дату снимка (последнее фактическое значение cbr_key_rate), % годовых",

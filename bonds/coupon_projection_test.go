@@ -370,21 +370,31 @@ func TestProjectFloatingCouponsCouponPercentUsesFirstFuturePeriod(t *testing.T) 
 	bond := projectionBond{
 		SecID: "PCT2", FaceValue: 1000, CouponDetails: "Ключевая ставка", CouponPercent: &percent,
 		Rows: []cashflowRow{
-			projectionCoupon("PCT2", date(2027, time.March, 1), date(2026, time.December, 1), nil),
 			projectionCoupon("PCT2", date(2027, time.June, 1), date(2027, time.March, 1), nil),
+			projectionCoupon("PCT2", date(2027, time.September, 1), date(2027, time.June, 1), nil),
 		},
 	}
-	rows := projectFloatingCoupons(couponProjectionInput{
+	input := couponProjectionInput{
 		CalcDate: calc, Bonds: []projectionBond{bond},
 		KeyRate: keyRate, Ruonia: keyRate, Forecast: forecast,
 		NextMeeting: date(2026, time.December, 18),
-	}, calc)
-	if len(rows) == 0 {
-		t.Fatal("no rows")
 	}
-	for _, row := range rows {
+	rows := projectFloatingCoupons(input, calc)
+	if len(rows) != 2 {
+		t.Fatalf("rows = %d, want 2: %+v", len(rows), rows)
+	}
+	idx := newProjectionIndex(input, 14)
+	firstAvg, ok := idx.average(projectionBaseKeyRate, date(2027, time.March, 1), date(2027, time.June, 1))
+	if !ok {
+		t.Fatal("first future period average unavailable")
+	}
+	for i, row := range rows {
 		if row.Status != projectionStatusOK || row.Method != projectionMethodCouponPercent {
 			t.Fatalf("fallback row = %+v", row)
+		}
+		if i == 0 && (row.IndexAvgPct == nil || !almostEqual(*row.IndexAvgPct, firstAvg, 1e-9) ||
+			row.ProjectedRatePct == nil || !almostEqual(*row.ProjectedRatePct, percent, 1e-9)) {
+			t.Fatalf("fallback must use first future period: got %+v, want index_avg %.6f and rate %.6f", row, firstAvg, percent)
 		}
 	}
 }
