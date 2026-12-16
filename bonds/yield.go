@@ -250,6 +250,10 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 	if err != nil {
 		return 0, err
 	}
+	hasProjection, err := transaqTableExists(ctx, conn, bondCouponProjectionTable)
+	if err != nil {
+		return 0, err
+	}
 	if hasCandles {
 		period := bondDailyCandlePeriod()
 		var total, matched uint64
@@ -269,7 +273,7 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 			}
 		}
 	}
-	query := bondYieldCalcQuery(calcDate, hasSec, hasCandles)
+	query := bondYieldCalcQuery(calcDate, hasSec, hasCandles, hasProjection)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("%s: sql calc: %w", bondYieldTable, err)

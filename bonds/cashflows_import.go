@@ -33,6 +33,8 @@ const moexBondCashflowsDdl = `CREATE TABLE IF NOT EXISTS %s (
     coupon_type LowCardinality(String),
     bond_type LowCardinality(String),
     bond_subtype LowCardinality(String),
+    coupon_details LowCardinality(String),
+    coupon_percent Nullable(Float64),
     face_value Float64,
     kind LowCardinality(String),
     cashflow_date Date,
@@ -64,6 +66,12 @@ const moexBondCashflowsMigrateListLevel = `ALTER TABLE %s ADD COLUMN IF NOT EXIS
 const moexBondCashflowsMigrateBondType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS bond_type LowCardinality(String) DEFAULT '' AFTER coupon_type`
 const moexBondCashflowsMigrateBondSubtype = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS bond_subtype LowCardinality(String) DEFAULT '' AFTER bond_type`
 
+// moexBondCashflowsMigrateCouponDetails и coupon_percent догоняют таблицу,
+// созданную до ofz-market/1.14: порядок AFTER сохраняет порядок колонок DDL и
+// Append; пустые значения перезаписываются при следующем прогоне (версия парсера 7).
+const moexBondCashflowsMigrateCouponDetails = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_details LowCardinality(String) DEFAULT '' AFTER bond_subtype`
+const moexBondCashflowsMigrateCouponPercent = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_percent Nullable(Float64) AFTER coupon_details`
+
 type moexBondCashflows struct{}
 
 func (s *moexBondCashflows) Name() string { return moexBondCashflowsTable }
@@ -83,6 +91,12 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	}
 	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateBondSubtype, moexBondCashflowsTable)); err != nil {
 		return 0, fmt.Errorf("%s: add bond_subtype: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateCouponDetails, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add coupon_details: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateCouponPercent, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add coupon_percent: %w", moexBondCashflowsTable, err)
 	}
 	now := time.Now().In(moscowLocation)
 	today := dateOnly(now)
@@ -145,6 +159,8 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 				row.CouponType,
 				row.BondType,
 				row.BondSubtype,
+				row.CouponDetails,
+				nullableFloatPtr(row.CouponPercent),
 				row.FaceValue,
 				row.Kind,
 				row.CashflowDate,

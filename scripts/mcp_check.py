@@ -2210,6 +2210,46 @@ async def check(params, server_log):
                                  f"строк: {result_rows(bond_calc)[0].get('n') if result_rows(bond_calc) else None}"
                                  if result_rows(bond_calc) else bond_calc[:200])
 
+            # Расчётные купоны флоатеров (пункт ofz-market/1.14, issue #654):
+            # витрина читается, есть ok-проекции и траектория/прогноз; каталог
+            # 4 метрики; сырая bond_coupon_projection закрыта.
+            bond_proj = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, uniqExact(secid) AS secids, "
+                "countIf(status = 'ok') AS ok, countIf(status = 'ok' AND projected_amount IS NOT NULL) AS amounts, "
+                "uniqExact(base_index) AS bases, max(date) AS last FROM v_bond_coupon_projection"}))
+            bond_proj_rows = result_rows(bond_proj)
+            bond_proj_n = bond_proj_rows[0].get("n") if bond_proj_rows else None
+            bond_proj_secids = bond_proj_rows[0].get("secids") if bond_proj_rows else None
+            bond_proj_ok = bond_proj_rows[0].get("ok") if bond_proj_rows else None
+            bond_proj_amounts = bond_proj_rows[0].get("amounts") if bond_proj_rows else None
+            if bond_proj_rows is None:
+                bond_proj_detail = (f"витрина не читается: {bond_proj[:200]} — прогнать "
+                                    "make import STAT=bond_coupon_projection")
+            else:
+                bond_proj_detail = (f"строк: {bond_proj_n}, выпусков: {bond_proj_secids}, "
+                                    f"ok: {bond_proj_ok}, с суммой: {bond_proj_amounts}")
+                if (bond_proj_n or 0) == 0 or (bond_proj_ok or 0) == 0 or (bond_proj_amounts or 0) == 0:
+                    bond_proj_detail += " — прогнать make import STAT=bond_coupon_projection"
+            failed += not expect("витрина v_bond_coupon_projection: расчётные купоны флоатеров",
+                                 bool(bond_proj_rows) and (bond_proj_n or 0) > 0
+                                 and (bond_proj_ok or 0) > 0 and (bond_proj_amounts or 0) > 0,
+                                 bond_proj_detail)
+            bond_proj_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_coupon_projection'"}))
+            bond_proj_catalog_rows = result_rows(bond_proj_catalog)
+            bond_proj_catalog_n = bond_proj_catalog_rows[0].get("n") if bond_proj_catalog_rows else None
+            failed += not expect("каталог bond_coupon_projection: 4 метрики",
+                                 bond_proj_catalog_n == 4,
+                                 f"рядов: {bond_proj_catalog_n}, want 4 — прогнать "
+                                 "make import STAT=bond_coupon_projection")
+            raw_bond_proj = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM bond_coupon_projection"}))
+            raw_bond_proj_denied = ("ACCESS_DENIED" in raw_bond_proj
+                                    or "Not enough privileges" in raw_bond_proj)
+            failed += not expect("сырая bond_coupon_projection закрыта", raw_bond_proj_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_bond_proj_denied
+                                 else raw_bond_proj[:200])
+
             # Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue
             # #378): витрина читается, содержит ОФЗ и корпоративный срез, каталог
             # описывает 11 метрик, сырая bond_liquidity_daily закрыта. traded/quoted

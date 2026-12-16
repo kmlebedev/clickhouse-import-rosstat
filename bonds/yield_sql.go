@@ -24,14 +24,29 @@ func bondDailyCandlePeriod() uint16 {
 // bondYieldCalcQuery собирает SQL-расчёт доходности. Арифметика (НКД, dirty price,
 // бисекция эффективной доходности, дюрация, статусы, risk flags, горизонтные факты)
 // выполняется в ClickHouse; Go только подставляет дату расчёта и пустые CTE для
-// отсутствующих таблиц Transaq.
-func bondYieldCalcQuery(calcDate time.Time, hasSec, hasCandles bool) string {
+// отсутствующих таблиц Transaq и снимка проекций купонов флоатеров.
+func bondYieldCalcQuery(calcDate time.Time, hasSec, hasCandles, hasProjection bool) string {
 	q := bondYieldCalcSQL
 	q = strings.ReplaceAll(q, "{{SECMETA_CTE}}", bondSecMetaCTE(hasSec))
 	q = strings.ReplaceAll(q, "{{CANDLES_CTE}}", bondCandlesCTE(hasCandles))
+	q = strings.ReplaceAll(q, "{{PROJECTION_CTE}}", bondCouponProjectionCTE(hasProjection))
 	q = strings.ReplaceAll(q, "{{DAILY_PERIOD}}", fmt.Sprintf("%d", bondDailyCandlePeriod()))
 	q = strings.ReplaceAll(q, "{{CALC_DATE}}", calcDate.Format("2006-01-02"))
 	return q
+}
+
+func bondCouponProjectionCTE(has bool) string {
+	if !has {
+		return `coupon_projection AS (
+    SELECT '' AS secid, toDate(0) AS cashflow_date, CAST(NULL AS Nullable(Float64)) AS projected_amount
+    WHERE 0
+)`
+	}
+	return `coupon_projection AS (
+    SELECT secid, cashflow_date, projected_amount
+    FROM bond_coupon_projection FINAL
+    WHERE date = toDate('{{CALC_DATE}}') AND status = 'ok' AND projected_amount IS NOT NULL AND projected_amount > 0
+)`
 }
 
 func bondSecMetaCTE(has bool) string {
@@ -84,22 +99,29 @@ params AS (
               if(toDayOfWeek(toDate('{{CALC_DATE}}') + 1) = 7, toDate('{{CALC_DATE}}') + 2,
                  toDate('{{CALC_DATE}}') + 1)) AS settle_date
 ),
+{{PROJECTION_CTE}},
 cf AS (
-    SELECT secid,
-           any(isin) AS isin,
-           any(board) AS board,
-           any(short_name) AS short_name,
-           any(instrument_type) AS instrument_type,
-           any(currency) AS currency,
-           any(coupon_type) AS coupon_type,
-           any(face_value) AS face_value,
-           any(list_level) AS list_level,
+    SELECT c.secid AS secid,
+           any(c.isin) AS isin,
+           any(c.board) AS board,
+           any(c.short_name) AS short_name,
+           any(c.instrument_type) AS instrument_type,
+           any(c.currency) AS currency,
+           any(c.coupon_type) AS coupon_type,
+           any(c.face_value) AS face_value,
+           any(c.list_level) AS list_level,
            arraySort(x -> (x.1, x.2),
-                     groupArray(tuple(date, kind, coalesce(amount, 0), toUInt8(amount IS NULL),
-                                     coalesce(period_start, toDate(0)), coalesce(price, 0),
-                                     toUInt8(price IS NOT NULL)))) AS r
-    FROM v_bond_cashflow_calendar
-    GROUP BY secid
+                     groupArray(tuple(c.date, c.kind,
+                                     coalesce(if(proj.cashflow_date != toDate(0), proj.projected_amount, c.amount), 0),
+                                     toUInt8(if(proj.cashflow_date != toDate(0), 0, c.amount IS NULL)),
+                                     coalesce(c.period_start, toDate(0)), coalesce(c.price, 0),
+                                     toUInt8(c.price IS NOT NULL)))) AS r,
+           arrayFilter(x -> x != toDate(0), groupArray(proj.cashflow_date)) AS estimated_coupon_dates
+    FROM v_bond_cashflow_calendar AS c
+    LEFT JOIN coupon_projection AS proj
+        ON proj.secid = c.secid AND proj.cashflow_date = c.date AND c.kind = 'coupon'
+       AND (coalesce(c.amount, 0) <= 0 OR c.period_start IS NULL OR c.period_start >= toDate('{{CALC_DATE}}'))
+    GROUP BY c.secid
 ),
 {{SECMETA_CTE}},
 {{CANDLES_CTE}},
@@ -107,6 +129,7 @@ m1a AS (
     SELECT cf.secid AS secid, cf.isin AS isin, cf.board AS board, cf.short_name AS short_name,
            cf.instrument_type AS instrument_type, cf.currency AS cf_currency,
            cf.coupon_type AS coupon_type, cf.face_value AS face_value, cf.list_level AS list_level, cf.r AS r,
+           cf.estimated_coupon_dates AS estimated_coupon_dates,
            p.calc_date AS calc_date, p.settle_date AS settle_date,
            sm.lot_size AS lot_size,
            if(sm.currency != '', if(sm.currency = 'RUR', 'RUB', sm.currency),
@@ -121,7 +144,7 @@ m1a AS (
 m1b AS (
     SELECT secid, isin, board, short_name,
            if(instrument_type = '', if(board = 'TQOB', 'ofz_bond', 'corporate_bond'), instrument_type) AS instrument_type,
-           cur AS currency, coupon_type, face_value, list_level, r, calc_date, settle_date, lot_size,
+           cur AS currency, coupon_type, face_value, list_level, r, estimated_coupon_dates, calc_date, settle_date, lot_size,
            if(c_present = 1 AND last_close > 0, 'transaq_candle', '') AS price_source,
            if(c_present = 1 AND last_close > 0, toNullable(last_close), CAST(NULL AS Nullable(Float64))) AS clean_price,
            if(c_present = 1 AND last_close > 0, toNullable(c_last_time), CAST(NULL AS Nullable(DateTime('Europe/Moscow')))) AS price_time,
@@ -444,7 +467,11 @@ flags AS (
                if((ytm IS NOT NULL OR ytp IS NOT NULL OR ytc IS NOT NULL) AND coupon_type = 'indexed', 'indexed_nominal', ''),
                if((ytm IS NOT NULL OR ytp IS NOT NULL OR ytc IS NOT NULL) AND coupon_type = 'floating'
                   AND length(arrayFilter(x -> x.1 > settle_date AND x.1 <= if(yield_date != toDate(0), yield_date, maturity_date)
-                                         AND x.4 = 0 AND x.3 > 0, future_coupons)) > 1, 'floating_coupon_assumed', '')
+                                         AND x.4 = 0 AND x.3 > 0
+                                         AND NOT arrayExists(d -> d = x.1, estimated_coupon_dates), future_coupons)) > 1, 'floating_coupon_assumed', ''),
+               if((ytm IS NOT NULL OR ytp IS NOT NULL OR ytc IS NOT NULL)
+                  AND length(arrayFilter(d -> d > settle_date AND d <= if(yield_date != toDate(0), yield_date, maturity_date),
+                                         estimated_coupon_dates)) > 0, 'floating_coupon_projected', '')
            ]) AS flags_arr
     FROM j5
 ),
@@ -453,7 +480,7 @@ final AS (
            arrayStringConcat(flags_arr, ',') AS risk_flags,
            multiIf(arrayExists(x -> x IN ('very_high_yield_gt_80', 'price_stale', 'yield_outlier'), flags_arr), 'high',
                    arrayExists(x -> x IN ('high_yield_gt_40',
-                                          'floating_coupon_assumed', 'indexed_nominal'), flags_arr), 'medium',
+                                          'floating_coupon_assumed', 'floating_coupon_projected', 'indexed_nominal'), flags_arr), 'medium',
                    'low') AS risk_level
     FROM flags
 )
