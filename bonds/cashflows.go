@@ -25,7 +25,8 @@ const (
 	// не больше 20 строк на блок и обрезает хвост купонов/амортизаций.
 	// "4": в строки пишется coupon_type.
 	// "5": в строки пишется list_level (LISTLEVEL снимка доски).
-	cashflowParserVersion = "5"
+	// "6": в строки пишутся bond_type и bond_subtype (BONDTYPE/BONDSUBTYPE снимка доски).
+	cashflowParserVersion = "6"
 
 	couponTypeFixed    = "fixed"
 	couponTypeFloating = "floating"
@@ -79,6 +80,8 @@ type cashflowRow struct {
 	InstrumentType string
 	Currency       string
 	CouponType     string
+	BondType       string
+	BondSubtype    string
 	FaceValue      float64
 	Kind           string
 	CashflowDate   time.Time
@@ -230,8 +233,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 		rows = append(rows, cashflowRow{
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-			CouponType: sec.CouponType,
-			FaceValue:  sec.FaceValue, Kind: "coupon", CashflowDate: d,
+			CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+			FaceValue: sec.FaceValue, Kind: "coupon", CashflowDate: d,
 			PeriodStart: cellDateOrZero(row, idxOf(couponIdx, "STARTDATE")),
 			Amount:      cellFloatPtr(row, couponValue), AmountRub: cellFloatPtr(row, couponValueRub),
 			IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
@@ -258,8 +261,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 		rows = append(rows, cashflowRow{
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-			CouponType: sec.CouponType,
-			FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
+			CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+			FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
 			Amount: cellFloatPtr(row, amortValue), AmountRub: cellFloatPtr(row, amortValueRub),
 			IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
 		})
@@ -293,8 +296,8 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			rows = append(rows, cashflowRow{
 				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 				SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
-				CouponType: sec.CouponType,
-				FaceValue:  sec.FaceValue, Kind: kind, CashflowDate: d,
+				CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+				FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
 				Price: cellFloatPtr(row, offerPrice), OfferType: typ,
 				IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
 			})

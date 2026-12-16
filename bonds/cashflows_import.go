@@ -31,6 +31,8 @@ const moexBondCashflowsDdl = `CREATE TABLE IF NOT EXISTS %s (
     instrument_type LowCardinality(String),
     currency LowCardinality(String),
     coupon_type LowCardinality(String),
+    bond_type LowCardinality(String),
+    bond_subtype LowCardinality(String),
     face_value Float64,
     kind LowCardinality(String),
     cashflow_date Date,
@@ -56,6 +58,12 @@ const moexBondCashflowsMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXI
 // зависит порядок Append; пустой уровень перезаписывается при следующем прогоне.
 const moexBondCashflowsMigrateListLevel = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS list_level LowCardinality(String) DEFAULT '' AFTER board`
 
+// moexBondCashflowsMigrateBondType и bond_subtype догоняют таблицу, созданную
+// до ofz-market/1.13: порядок AFTER сохраняет порядок колонок DDL и Append.
+// Пустые значения перезаписываются при следующем прогоне (версия парсера 6).
+const moexBondCashflowsMigrateBondType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS bond_type LowCardinality(String) DEFAULT '' AFTER coupon_type`
+const moexBondCashflowsMigrateBondSubtype = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS bond_subtype LowCardinality(String) DEFAULT '' AFTER bond_type`
+
 type moexBondCashflows struct{}
 
 func (s *moexBondCashflows) Name() string { return moexBondCashflowsTable }
@@ -69,6 +77,12 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 	}
 	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateListLevel, moexBondCashflowsTable)); err != nil {
 		return 0, fmt.Errorf("%s: add list_level: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateBondType, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add bond_type: %w", moexBondCashflowsTable, err)
+	}
+	if err = conn.Exec(ctx, fmt.Sprintf(moexBondCashflowsMigrateBondSubtype, moexBondCashflowsTable)); err != nil {
+		return 0, fmt.Errorf("%s: add bond_subtype: %w", moexBondCashflowsTable, err)
 	}
 	now := time.Now().In(moscowLocation)
 	today := dateOnly(now)
@@ -129,6 +143,8 @@ func (s *moexBondCashflows) Import(ctx context.Context, conn driver.Conn) (count
 				row.InstrumentType,
 				row.Currency,
 				row.CouponType,
+				row.BondType,
+				row.BondSubtype,
 				row.FaceValue,
 				row.Kind,
 				row.CashflowDate,

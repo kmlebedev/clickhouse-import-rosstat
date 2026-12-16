@@ -2165,18 +2165,23 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_yield_denied
                                  else raw_bond_yield[:200])
 
-            # Экран, TOP и калькулятор (пункт ofz-market/1.12, #642): только витрины;
-            # TOP без Transaq-цен пуст — это ожидаемо, проверяется читаемость и статусы.
+            # Экран, TOP и калькулятор (пункт ofz-market/1.12, #642; категория
+            # выпуска — 1.13, #652): только витрины; TOP без Transaq-цен пуст —
+            # это ожидаемо, проверяется читаемость, категории и статусы.
             bond_screen = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n, countIf(is_screenable = 1) AS screenable, "
-                "uniqExact(credit_bucket) AS credit, countIf(calculation_status = 'ok') AS ok "
+                "uniqExact(credit_bucket) AS credit, countIf(calculation_status = 'ok') AS ok, "
+                "uniqExact(bond_category) AS categories "
                 "FROM v_bond_screen"}))
             bond_screen_rows = result_rows(bond_screen)
             bond_screen_n = bond_screen_rows[0].get("n") if bond_screen_rows else None
             bond_screen_ok = bond_screen_rows[0].get("ok") if bond_screen_rows else None
+            bond_screen_categories = bond_screen_rows[0].get("categories") if bond_screen_rows else None
             failed += not expect("витрина v_bond_screen читается",
-                                 bool(bond_screen_rows) and (bond_screen_n or 0) > 0,
-                                 f"строк: {bond_screen_n}, ok: {bond_screen_ok} — прогнать "
+                                 bool(bond_screen_rows) and (bond_screen_n or 0) > 0
+                                 and (bond_screen_categories or 0) > 0,
+                                 f"строк: {bond_screen_n}, ok: {bond_screen_ok}, "
+                                 f"категорий: {bond_screen_categories} — прогнать "
                                  "bond_yield и bond_screen_views" if bond_screen_rows else bond_screen[:200])
             bond_top_new = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_bond_top"}))
