@@ -573,7 +573,7 @@ func TestLabourForceFindLink(t *testing.T) {
 	}
 	// Обе строки обязательны: без новой ссылки фикстура не доказывала бы приём подчёркивания,
 	// а без соседа — что селектор не цепляет чужую выгрузку карточки.
-	for _, want := range []string{"/storage/mediabank/trud_1_15-s.xlsx", "/storage/mediabank/trud_1_15-72.xlsx"} {
+	for _, want := range []string{`href="/storage/mediabank/trud_1_15-s.xlsx"`, `href="/storage/mediabank/trud_1_15-72.xlsx"`, `href="/storage/mediabank/trud_2_15-s.xlsx"`, `href="/storage/mediabank/trud_3_15-s.xlsx"`} {
 		if !bytes.Contains(page, []byte(want)) {
 			t.Fatalf("в HTML-фикстуре нет ссылки %s — селектор ничем не проверяется", want)
 		}
@@ -585,15 +585,32 @@ func TestLabourForceFindLink(t *testing.T) {
 	if href != "/storage/mediabank/trud_1_15-s.xlsx" {
 		t.Errorf("FindLink() = %q, ожидалось %q", href, "/storage/mediabank/trud_1_15-s.xlsx")
 	}
-	// Старая форма имени с дефисом (и с заглавной T — обе смены Росстата) продолжает находиться:
-	// селектор перечисляет обе формы, регистр снимает флаг `i`.
-	legacy := bytes.Replace(page, []byte(`href="/storage/mediabank/trud_1_15-s.xlsx"`), []byte(`href="/storage/mediabank/Trud-1_15-s.xlsx"`), 1)
-	href, err = util.FindLink(legacy, labourForceLinkSelector)
-	if err != nil {
-		t.Fatalf("FindLink (старая форма с дефисом): %v", err)
+	// Обе исторические формы старого имени продолжают находиться: селектор перечисляет формы
+	// с дефисом и подчёркиванием, регистр снимает флаг `i`.
+	for _, old := range []string{"/storage/mediabank/trud-1_15-s.xlsx", "/storage/mediabank/Trud-1_15-s.xlsx"} {
+		legacy := bytes.Replace(page, []byte(`href="/storage/mediabank/trud_1_15-s.xlsx"`), []byte(`href="`+old+`"`), 1)
+		if bytes.Equal(legacy, page) {
+			t.Fatalf("подстановка старой формы %s не сработала — фикстура изменилась", old)
+		}
+		href, err = util.FindLink(legacy, labourForceLinkSelector)
+		if err != nil {
+			t.Fatalf("FindLink (старая форма %s): %v", old, err)
+		}
+		if href != old {
+			t.Errorf("FindLink (старая форма %s) = %q, ожидалось %q", old, href, old)
+		}
 	}
-	if href != "/storage/mediabank/Trud-1_15-s.xlsx" {
-		t.Errorf("FindLink (старая форма) = %q, ожидалось %q", href, "/storage/mediabank/Trud-1_15-s.xlsx")
+	// Если на странице окажутся обе формы сразу, FindLink берёт первую совпавшую ссылку в порядке
+	// документа (goquery .First()): порядок частей селектора приоритета не задаёт.
+	both := bytes.Replace(page, []byte("<div class=\"document-list__items\">"),
+		[]byte("<div class=\"document-list__items\"><a href=\"/storage/mediabank/Trud-1_15-s.xlsx\">old</a>"), 1)
+	if bytes.Equal(both, page) {
+		t.Fatal("подстановка второй ссылки не сработала — фикстура изменилась")
+	}
+	if href, err = util.FindLink(both, labourForceLinkSelector); err != nil {
+		t.Fatalf("FindLink (обе формы): %v", err)
+	} else if href != "/storage/mediabank/Trud-1_15-s.xlsx" {
+		t.Errorf("FindLink (обе формы) = %q, ожидалась первая по документу ссылка", href)
 	}
 	// Реальная фикстура другой страницы Росстата (рынок труда и зарплаты) ссылки на файл не несёт.
 	other, err := os.ReadFile("testdata/salaries_page.html")
