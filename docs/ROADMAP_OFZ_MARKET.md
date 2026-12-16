@@ -389,6 +389,35 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 **Не делать.** Не выдавать инвестиционные рекомендации, не подменять кредитный рейтинг
 категорией и не менять расчёт доходности в этом пункте.
 
+### `ofz-market/1.14` — Расчётный купон флоатеров по траектории ключевой ставки
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P1 |
+| Зависит от | `ofz-market/1.12` (PR #643, merged), `ofz-market/1.13` (PR #653, merged) |
+| Issue | [#654](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/654) |
+| Статус | ⏳ In Progress — ветка `feat/ofz-market-1.14` |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-16-bond-floating-coupon-projection-design.md), [plan](superpowers/plans/2026-12-16-bond-floating-coupon-projection.md) |
+
+**Цель.** Для флоатеров с базой «Ключевая ставка»/«Ставка RUONIA» считать будущие
+купоны самим: текущая ключевая ставка до следующего заседания ЦБ, далее среднесрочный
+прогноз ЦБ (`v_cbr_mt_forecast`, винтаж `release_date <= date`), калибровка спреда по
+истории купонов; заменить `unknown_coupon` и плоскую проекцию MOEX расчётным купоном,
+чтобы длинные ОФЗ-ПК и корпоративные флоатеры были видны в калькуляторе доходности.
+
+**Критерий приёмки.** Новый импортёр и таблица `bond_coupon_projection` + витрина
+`v_bond_coupon_projection` с комментариями, каталогом, грантом и `mcp-check`;
+`coupon_details`/`coupon_percent` в `moex_bond_cashflows`/`v_bond_cashflow_calendar`;
+в `bond_yield` — подмена будущих купонов и флаг `floating_coupon_projected`;
+29023/29024/29010 сходятся с последним известным купоном ≤ 0.1 п.п., backtest
+медиана ≤ 0.25 п.п.; ИПЦ/без истории остаются `unknown_coupon`; флоатеры с
+`is_screenable=1`, `is_clean_structure=1` в `v_bond_screen`; `make all`,
+`make docs-check`.
+
+**Не делать.** Не подменять ИПЦ-флоатеры и выпуски без пригодной истории; не
+переписывать фактические известные купоны; не считать прогноз рекомендацией.
+
 ---
 
 ## 5. Данные и витрины
@@ -470,5 +499,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
+| `ofz-market/1.14` | ⏳ In Progress — issue [#654](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/654) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
