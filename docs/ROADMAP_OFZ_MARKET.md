@@ -396,7 +396,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P1 |
 | Зависит от | `ofz-market/1.12` (PR #643, merged), `ofz-market/1.13` (PR #653, merged) |
 | Issue | [#654](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/654) |
-| Статус | 🔶 In Review — PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) |
+| Статус | ✅ PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) merged 2026-12-16 |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-16-bond-floating-coupon-projection-design.md), [plan](superpowers/plans/2026-12-16-bond-floating-coupon-projection.md) |
 
@@ -425,9 +425,9 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Поле | Значение |
 |---|---|
 | Приоритет | P1 |
-| Зависит от | `ofz-market/1.14` (PR #655) |
+| Зависит от | `ofz-market/1.14` (PR #655, merged) |
 | Issue | — |
-| Статус | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
+| Статус | ✅ PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) merged 2026-12-16 |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-17-bond-index-path-sql-projection-design.md), [plan](superpowers/plans/2026-12-17-bond-index-path-sql-projection.md) |
 
@@ -528,7 +528,7 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
-| `ofz-market/1.14` | 🔶 In Review — PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) |
-| `ofz-market/1.15` | 🔶 In Review — PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) |
+| `ofz-market/1.14` | ✅ PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) merged 2026-12-16 |
+| `ofz-market/1.15` | ✅ PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) merged 2026-12-16 |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
