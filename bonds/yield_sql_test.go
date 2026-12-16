@@ -30,7 +30,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 		"offer_price_assumed", "risk_flags",
 		"FROM transaq_candles FINAL", "period = 5", "date < toDate('2026-12-14')",
 		"date >= toDate('2026-12-14') - INTERVAL 120 DAY",
-		"FROM bond_coupon_projection FINAL", "projected_amount", "floating_coupon_projected", "estimated_coupon_dates",
+		"FROM bond_coupon_projection FINAL", "projected_amount", "projected_amount > 0", "coalesce(c.amount, 0) <= 0", "floating_coupon_projected", "estimated_coupon_dates",
 	} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("SQL query does not contain %q", want)

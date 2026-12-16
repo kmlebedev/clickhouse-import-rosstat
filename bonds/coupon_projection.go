@@ -26,7 +26,6 @@ const (
 	projectionMaxHistory          = 8
 	projectionMaxFitErrorPP       = 0.75
 	projectionRuoniaSpreadWindow  = 60
-	projectionMinHistoryPeriods   = 2
 	projectionDaysInYear          = 365.0
 	projectionPercentMultiplier   = 100.0
 	projectionCouponDetailsRuonia = "ruonia"
@@ -331,6 +330,7 @@ func (idx *projectionIndex) average(base string, start, end time.Time) (float64,
 	return sum / float64(days), true
 }
 
+// medianFloat возвращает медиану; пустой срез — 0 (вызывающий код проверяет len заранее).
 func medianFloat(values []float64) float64 {
 	if len(values) == 0 {
 		return 0
@@ -465,11 +465,15 @@ func buildProjectionModel(bond projectionBond, idx *projectionIndex, calcDate ti
 				}
 			}
 		}
-		if ref == nil && len(coupons) > 0 {
-			last := coupons[len(coupons)-1]
-			start, end := dateOnly(last.PeriodStart), dateOnly(last.CashflowDate)
-			if start.Before(end) {
+		if ref == nil {
+			for _, coupon := range coupons {
+				start := dateOnly(coupon.PeriodStart)
+				end := dateOnly(coupon.CashflowDate)
+				if !start.Before(end) || start.Before(idx.calcDate) {
+					continue
+				}
 				ref = &projectionPeriodDates{start: start, end: end}
+				break
 			}
 		}
 		if ref == nil {
@@ -583,12 +587,6 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 		return nil
 	}
 	result := make([]bondCouponProjectionRow, 0)
-	if input.Forecast == nil {
-		for _, bond := range input.Bonds {
-			result = append(result, projectionFailureRows(calcDate, updatedAt, bond, projectionStatusNoForecast, nil, nil, time.Time{}, time.Time{})...)
-		}
-		return result
-	}
 	keyPoints := normalizeProjectionPoints(input.KeyRate, calcDate)
 	currentKeyRate := 0.0
 	keyKnown := false
@@ -596,8 +594,6 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 		currentKeyRate = keyPoints[len(keyPoints)-1].Value
 		keyKnown = true
 	}
-	idx := newProjectionIndex(input, currentKeyRate)
-	forecastRelease := input.Forecast.ReleaseDate
 	nextMeeting := input.NextMeeting
 	if !nextMeeting.IsZero() {
 		nextMeeting = dateOnly(nextMeeting)
@@ -609,6 +605,15 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 	if keyKnown {
 		currentKeyPtr = projectionFloatPtr(currentKeyRate)
 	}
+	if input.Forecast == nil {
+		for _, bond := range input.Bonds {
+			result = append(result, projectionFailureRows(calcDate, updatedAt, bond, projectionStatusNoForecast, nil,
+				currentKeyPtr, time.Time{}, nextMeeting)...)
+		}
+		return result
+	}
+	idx := newProjectionIndex(input, currentKeyRate)
+	forecastRelease := input.Forecast.ReleaseDate
 
 	for _, bond := range input.Bonds {
 		coupons := projectionCouponRows(bond.Rows)
@@ -639,15 +644,18 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 			days := daysBetween(start, end)
 			face := projectionFaceAtStart(calcDate, start, bond.FaceValue, bond.Rows)
 			windowStart, windowEnd := start, end
+			effectiveLag := model.lag
 			if model.lag == projectionLagPrevious {
 				if prevStart, prevEnd, ok := projectionPreviousWindow(coupons, start, end); ok {
 					windowStart, windowEnd = prevStart, prevEnd
+				} else {
+					effectiveLag = projectionLagSame
 				}
 			}
 			avg, avgOK := idx.average(model.base, windowStart, windowEnd)
 			row := bondCouponProjectionRow{
 				Date: calcDate, SecID: bond.SecID, CashflowDate: end, PeriodStart: start, PeriodEnd: end,
-				FaceValue: face, BaseIndex: model.base, LagMode: model.lag,
+				FaceValue: face, BaseIndex: model.base, LagMode: effectiveLag,
 				HistoryPeriods: clampUint8(model.history), FitErrorPP: model.fitError,
 				Method: model.method, ForecastReleaseDate: forecastRelease,
 				CurrentKeyRate: currentKeyPtr, NextMeetingDate: nextMeeting, UpdatedAt: updatedAt,
@@ -659,9 +667,14 @@ func projectFloatingCoupons(input couponProjectionInput, updatedAt time.Time) []
 			}
 			rate := avg + model.spread
 			amount := face * rate / 100 * float64(days) / projectionDaysInYear
-			row.Status = projectionStatusOK
 			row.SpreadPP = projectionFloatPtr(model.spread)
 			row.IndexAvgPct = projectionFloatPtr(avg)
+			if rate <= 0 || amount <= 0 {
+				row.Status = projectionStatusHighError
+				result = append(result, row)
+				continue
+			}
+			row.Status = projectionStatusOK
 			row.ProjectedRatePct = projectionFloatPtr(rate)
 			row.ProjectedAmount = projectionFloatPtr(amount)
 			result = append(result, row)

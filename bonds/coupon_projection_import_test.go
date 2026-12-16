@@ -125,6 +125,9 @@ func TestDaguOrdersCouponProjectionBetweenCashflowsAndYield(t *testing.T) {
 	if !strings.Contains(text, "CLICKHOUSE_IMPORT_STAT="+bondCouponProjectionTable) {
 		t.Fatalf("dagu env missing importer name %s:\n%s", bondCouponProjectionTable, text)
 	}
+	if !strings.Contains(text, "continue_on:\n      failure: true") {
+		t.Fatalf("dagu projection step must not block chain on failure:\n%s", text)
+	}
 }
 
 func TestBondCouponProjectionViewUsesLatestSnapshot(t *testing.T) {

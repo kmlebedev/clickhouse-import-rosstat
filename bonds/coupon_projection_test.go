@@ -244,6 +244,10 @@ func TestProjectFloatingCouponsSkipsKnownStartedCouponAndReportsFailures(t *test
 	if len(noForecast) != 1 || noForecast[0].Status != projectionStatusNoForecast {
 		t.Fatalf("no-forecast projections = %+v", noForecast)
 	}
+	if noForecast[0].CurrentKeyRate == nil || !almostEqual(*noForecast[0].CurrentKeyRate, 14, 0.001) ||
+		noForecast[0].NextMeetingDate.IsZero() {
+		t.Fatalf("no-forecast diagnostics lost: %+v", noForecast[0])
+	}
 }
 
 func TestProjectFloatingCouponsHighErrorAndCouponPercentFallback(t *testing.T) {
@@ -285,5 +289,102 @@ func TestProjectFloatingCouponsHighErrorAndCouponPercentFallback(t *testing.T) {
 	}
 	if row.HistoryPeriods != 0 || row.SpreadPP == nil || row.ProjectedAmount == nil || *row.ProjectedAmount <= 0 {
 		t.Fatalf("coupon_percent fallback fields = %+v", row)
+	}
+}
+
+func TestProjectionTrailingRuoniaSpreadAndFutureFace(t *testing.T) {
+	calc := date(2026, time.October, 1)
+	key := []projectionPoint{{Date: date(2026, time.January, 1), Value: 14}}
+	ruonia := []projectionPoint{
+		{Date: date(2026, time.January, 1), Value: 13.5},
+		{Date: date(2026, time.January, 2), Value: 13.6},
+		{Date: date(2026, time.January, 3), Value: 13.7},
+		{Date: date(2026, time.January, 4), Value: 13.8},
+		{Date: date(2026, time.January, 5), Value: 13.9},
+	}
+	if got := trailingRuoniaSpread(key, ruonia, calc, 3); !almostEqual(got, -0.2, 1e-9) {
+		t.Fatalf("trailing spread = %v, want -0.2", got)
+	}
+	rows := []cashflowRow{projectionAmort("F", date(2027, time.January, 15), 200)}
+	if got := projectionFaceAtStart(calc, date(2027, time.February, 1), 1000, rows); got != 800 {
+		t.Fatalf("future face = %v, want 800", got)
+	}
+	if got := projectionFaceAtStart(calc, date(2026, time.December, 1), 1000, rows); got != 1000 {
+		t.Fatalf("past face = %v, want 1000", got)
+	}
+}
+
+func TestProjectFloatingCouponsRejectsNonPositiveProjectedRate(t *testing.T) {
+	calc := date(2026, time.October, 2)
+	keyRate := []projectionPoint{
+		{Date: date(2026, time.January, 1), Value: 20},
+		{Date: date(2026, time.September, 1), Value: 14},
+	}
+	forecast := &keyRateForecast{ReleaseDate: date(2026, time.September, 1), Years: map[int]float64{2027: 14.0}}
+	bond := projectionBond{
+		SecID: "NEG", FaceValue: 1000, CouponDetails: "Ключевая ставка",
+		Rows: []cashflowRow{
+			projectionCoupon("NEG", date(2026, time.July, 1), date(2026, time.January, 1), floatPtr(1000*0.05*181/365)),
+			projectionCoupon("NEG", date(2027, time.January, 1), date(2026, time.October, 1), nil),
+		},
+	}
+	rows := projectFloatingCoupons(couponProjectionInput{
+		CalcDate: calc, Bonds: []projectionBond{bond},
+		KeyRate: keyRate, Ruonia: keyRate, Forecast: forecast,
+		NextMeeting: date(2026, time.October, 23),
+	}, calc)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1: %+v", len(rows), rows)
+	}
+	if rows[0].Status != projectionStatusHighError || rows[0].ProjectedRatePct != nil || rows[0].ProjectedAmount != nil {
+		t.Fatalf("non-positive projection = %+v", rows[0])
+	}
+}
+
+func TestProjectFloatingCouponsProjectsZeroAmountStartedCoupon(t *testing.T) {
+	calc := date(2026, time.December, 16)
+	keyRate := []projectionPoint{{Date: date(2026, time.January, 1), Value: 14}}
+	forecast := &keyRateForecast{ReleaseDate: date(2026, time.November, 5), Years: map[int]float64{2027: 13.0}}
+	bond := projectionBond{
+		SecID: "ZERO", FaceValue: 1000, CouponDetails: "Ключевая ставка",
+		Rows: []cashflowRow{
+			projectionCoupon("ZERO", date(2026, time.December, 1), date(2026, time.June, 1), floatPtr(1000*0.14*183/365)),
+			projectionCoupon("ZERO", date(2027, time.March, 1), date(2026, time.December, 1), floatPtr(0)),
+		},
+	}
+	rows := projectFloatingCoupons(couponProjectionInput{
+		CalcDate: calc, Bonds: []projectionBond{bond},
+		KeyRate: keyRate, Ruonia: keyRate, Forecast: forecast,
+		NextMeeting: date(2026, time.December, 18),
+	}, calc)
+	if len(rows) != 1 || rows[0].Status != projectionStatusOK || rows[0].ProjectedAmount == nil || *rows[0].ProjectedAmount <= 0 {
+		t.Fatalf("zero-amount started coupon projection = %+v", rows)
+	}
+}
+
+func TestProjectFloatingCouponsCouponPercentUsesFirstFuturePeriod(t *testing.T) {
+	calc := date(2026, time.December, 16)
+	keyRate := []projectionPoint{{Date: date(2026, time.January, 1), Value: 14}}
+	forecast := &keyRateForecast{ReleaseDate: date(2026, time.November, 5), Years: map[int]float64{2027: 13.0}}
+	percent := 16.0
+	bond := projectionBond{
+		SecID: "PCT2", FaceValue: 1000, CouponDetails: "Ключевая ставка", CouponPercent: &percent,
+		Rows: []cashflowRow{
+			projectionCoupon("PCT2", date(2027, time.March, 1), date(2026, time.December, 1), nil),
+			projectionCoupon("PCT2", date(2027, time.June, 1), date(2027, time.March, 1), nil),
+		},
+	}
+	rows := projectFloatingCoupons(couponProjectionInput{
+		CalcDate: calc, Bonds: []projectionBond{bond},
+		KeyRate: keyRate, Ruonia: keyRate, Forecast: forecast,
+		NextMeeting: date(2026, time.December, 18),
+	}, calc)
+	if len(rows) == 0 {
+		t.Fatal("no rows")
+	}
+	for _, row := range rows {
+		if row.Status != projectionStatusOK || row.Method != projectionMethodCouponPercent {
+			t.Fatalf("fallback row = %+v", row)
+		}
 	}
 }

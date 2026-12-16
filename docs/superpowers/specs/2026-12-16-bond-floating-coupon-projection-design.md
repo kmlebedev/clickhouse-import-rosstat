@@ -91,7 +91,9 @@ RUONIA-траектория: факт `cbr_ruania_ruo` до `date`, далее �
   fallback по `coupon_percent` (`spread = coupon_percent − index_avg` последнего/
   текущего периода), если `coupon_percent` есть, иначе `insufficient_history`;
 - `fit_error_pp` выше порога (калибруется backtest'ом, ориентир 0.5–0.75 п.п.) →
-  `high_error` (без подмены купона).
+  `high_error` (без подмены купона); неположительная расчётная ставка/сумма
+  (`rate <= 0` / `amount <= 0`, например при аномальном однопериодном спреде) тоже
+  даёт `high_error`, а в SQL-джойн идут только `projected_amount > 0`.
 
 ### 4.3 Прогноз и формула
 

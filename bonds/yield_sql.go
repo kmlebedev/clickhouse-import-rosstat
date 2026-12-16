@@ -45,7 +45,7 @@ func bondCouponProjectionCTE(has bool) string {
 	return `coupon_projection AS (
     SELECT secid, cashflow_date, projected_amount
     FROM bond_coupon_projection FINAL
-    WHERE date = toDate('{{CALC_DATE}}') AND status = 'ok' AND projected_amount IS NOT NULL
+    WHERE date = toDate('{{CALC_DATE}}') AND status = 'ok' AND projected_amount IS NOT NULL AND projected_amount > 0
 )`
 }
 
@@ -120,7 +120,7 @@ cf AS (
     FROM v_bond_cashflow_calendar AS c
     LEFT JOIN coupon_projection AS proj
         ON proj.secid = c.secid AND proj.cashflow_date = c.date AND c.kind = 'coupon'
-       AND (c.amount IS NULL OR c.period_start IS NULL OR c.period_start >= toDate('{{CALC_DATE}}'))
+       AND (coalesce(c.amount, 0) <= 0 OR c.period_start IS NULL OR c.period_start >= toDate('{{CALC_DATE}}'))
     GROUP BY c.secid
 ),
 {{SECMETA_CTE}},
