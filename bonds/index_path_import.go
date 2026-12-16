@@ -112,31 +112,39 @@ func readIndexPathEnd(ctx context.Context, conn driver.Conn) (time.Time, error) 
 }
 
 func buildIndexPathFromDB(ctx context.Context, conn driver.Conn, calcDate time.Time) (*indexPath, error) {
+	in, err := readIndexPathInputs(ctx, conn, calcDate)
+	if err != nil {
+		return nil, err
+	}
+	if in.End, err = readIndexPathEnd(ctx, conn); err != nil {
+		return nil, fmt.Errorf("%s: read path end: %w", bondIndexPathTable, err)
+	}
+	return buildIndexPath(in)
+}
+
+// readIndexPathInputs — входы траектории строго на дату calc (всё, кроме End).
+func readIndexPathInputs(ctx context.Context, conn driver.Conn, calcDate time.Time) (indexPathInput, error) {
 	calc := dateOnly(calcDate)
 	keyRate, ruonia, err := readProjectionMacro(ctx, conn, calc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read macro: %w", bondIndexPathTable, err)
+		return indexPathInput{}, fmt.Errorf("%s: read macro: %w", bondIndexPathTable, err)
 	}
 	meetings, err := readKeyRateMeetings(ctx, conn)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read meetings: %w", bondIndexPathTable, err)
+		return indexPathInput{}, fmt.Errorf("%s: read meetings: %w", bondIndexPathTable, err)
 	}
 	futures, err := readKeyRateFutures(ctx, conn, calc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read keyrate futures: %w", bondIndexPathTable, err)
+		return indexPathInput{}, fmt.Errorf("%s: read keyrate futures: %w", bondIndexPathTable, err)
 	}
 	forecastRows, err := readKeyRateForecastRows(ctx, conn, calc)
 	if err != nil {
-		return nil, fmt.Errorf("%s: read cbr forecast: %w", bondIndexPathTable, err)
+		return indexPathInput{}, fmt.Errorf("%s: read cbr forecast: %w", bondIndexPathTable, err)
 	}
-	end, err := readIndexPathEnd(ctx, conn)
-	if err != nil {
-		return nil, fmt.Errorf("%s: read path end: %w", bondIndexPathTable, err)
-	}
-	return buildIndexPath(indexPathInput{
+	return indexPathInput{
 		CalcDate: calc, KeyRate: keyRate, Ruonia: ruonia, Meetings: meetings,
-		Futures: futures, Forecast: selectLatestKeyRateForecast(forecastRows, calc), End: end,
-	})
+		Futures: futures, Forecast: selectLatestKeyRateForecast(forecastRows, calc),
+	}, nil
 }
 
 func boolUInt8(v bool) uint8 {
