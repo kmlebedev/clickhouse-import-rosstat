@@ -42,7 +42,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    any(as_of) AS \"Дата снимка\",\n    any(settle_date) AS \"Расчёты T+1\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(countIf(rating IS NOT NULL) * 100.0 / count(), 1) AS \"Рейтинг ACRA, %\",\n    countIf(calculation_status = 'no_price') AS \"no_price\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
+            "rawSql": "SELECT\n    any(as_of) AS \"Дата снимка\",\n    any(settle_date) AS \"Расчёты T+1\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(countIf(rating IS NOT NULL) * 100.0 / count(), 1) AS \"Рейтинг ACRA, %\",\n    countIf(calculation_status = 'no_price') AS \"no_price\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -143,7 +143,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    credit_bucket AS \"Кредитный срез\",\n    duration_bucket AS \"Дюрация\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана доходности, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(maxIf(spread_to_curve_pp, is_screenable = 1), 2) AS \"Лучший спред к КБД, п.п.\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY credit_bucket, duration_bucket\nORDER BY credit_bucket, duration_bucket",
+            "rawSql": "SELECT\n    credit_bucket AS \"Кредитный срез\",\n    duration_bucket AS \"Дюрация\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\",\n    round(medianIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Медиана доходности, %\",\n    round(maxIf(buy_yield_to_put_or_maturity, is_screenable = 1), 2) AS \"Максимум, %\",\n    round(maxIf(spread_to_curve_pp, is_screenable = 1), 2) AS \"Лучший спред к КБД, п.п.\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY credit_bucket, duration_bucket\nORDER BY credit_bucket, duration_bucket",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -192,7 +192,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    buy_duration AS \"Дюрация Маколея, лет\",\n    buy_yield_to_put_or_maturity AS \"Доходность, %\",\n    credit_bucket AS \"Риск\",\n    secid AS \"Тикер\",\n    turnover AS \"Оборот\"\nFROM v_bond_screen\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_duration IS NOT NULL AND buy_yield_to_put_or_maturity IS NOT NULL\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
+            "rawSql": "SELECT\n    buy_duration AS \"Дюрация Маколея, лет\",\n    buy_yield_to_put_or_maturity AS \"Доходность, %\",\n    credit_bucket AS \"Риск\",\n    secid AS \"Тикер\",\n    turnover AS \"Оборот\"\nFROM v_bond_screen\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_duration IS NOT NULL AND buy_yield_to_put_or_maturity IS NOT NULL\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -238,7 +238,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    round(buy_price, 2) AS \"Цена, % номинала\",\n    buy_price_source AS \"Источник цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, валюта выпуска\",\n    if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS \"Лотов в бюджет (RUB)\",\n    if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    bond_category AS \"Категория\",\n    round(buy_price, 2) AS \"Цена, % номинала\",\n    buy_price_source AS \"Источник цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, валюта выпуска\",\n    if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS \"Лотов в бюджет (RUB)\",\n    if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -246,7 +246,7 @@
           }
         ],
         "title": "TOP-N среза: что помещается в бюджет",
-        "description": "TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
+        "description": "TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров и категории выпуска. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -286,7 +286,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n                  '${horizon}' = '7', coupon_due_7d_per_lot,\n                  coupon_due_30d_per_lot), 2) AS \"Купон в окне на лот, ₽\",\n    round(multiIf('${horizon}' = '1', principal_due_1d_per_lot,\n                  '${horizon}' = '7', principal_due_7d_per_lot,\n                  principal_due_30d_per_lot), 2) AS \"Погашение в окне на лот, ₽\",\n    multiIf('${horizon}' = '1', fits_horizon_1d,\n            '${horizon}' = '7', fits_horizon_7d,\n            fits_horizon_30d) AS \"Возврат в окне\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность, %\",\n    coupon_entitlement_status AS \"Право на купон\",\n    next_coupon_date AS \"Ближайший купон\",\n    liquidity_status AS \"Ликвидность\"\nFROM v_bond_calculator\nWHERE is_screenable = 1\n  AND (coupon_due_1d_per_lot IS NOT NULL OR coupon_due_7d_per_lot IS NOT NULL OR coupon_due_30d_per_lot IS NOT NULL\n       OR fits_horizon_1d = 1 OR fits_horizon_7d = 1 OR fits_horizon_30d = 1)\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, secid\nLIMIT 30",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    bond_category AS \"Категория\",\n    round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n                  '${horizon}' = '7', coupon_due_7d_per_lot,\n                  coupon_due_30d_per_lot), 2) AS \"Купон в окне на лот, ₽\",\n    round(multiIf('${horizon}' = '1', principal_due_1d_per_lot,\n                  '${horizon}' = '7', principal_due_7d_per_lot,\n                  principal_due_30d_per_lot), 2) AS \"Погашение в окне на лот, ₽\",\n    multiIf('${horizon}' = '1', fits_horizon_1d,\n            '${horizon}' = '7', fits_horizon_7d,\n            fits_horizon_30d) AS \"Возврат в окне\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность, %\",\n    coupon_entitlement_status AS \"Право на купон\",\n    next_coupon_date AS \"Ближайший купон\",\n    liquidity_status AS \"Ликвидность\"\nFROM v_bond_calculator\nWHERE is_screenable = 1\n  AND (coupon_due_1d_per_lot IS NOT NULL OR coupon_due_7d_per_lot IS NOT NULL OR coupon_due_30d_per_lot IS NOT NULL\n       OR fits_horizon_1d = 1 OR fits_horizon_7d = 1 OR fits_horizon_30d = 1)\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, secid\nLIMIT 30",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -334,7 +334,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    calculation_status AS \"Статус расчёта\",\n    liquidity_status AS \"Ликвидность\",\n    rating_status AS \"Рейтинг\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY calculation_status, liquidity_status, rating_status\nORDER BY count() DESC",
+            "rawSql": "SELECT\n    calculation_status AS \"Статус расчёта\",\n    liquidity_status AS \"Ликвидность\",\n    rating_status AS \"Рейтинг\",\n    count() AS \"Выпусков\",\n    countIf(is_screenable = 1) AS \"В TOP-срезе\"\nFROM v_bond_screen\nWHERE 1 = 1 AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nGROUP BY calculation_status, liquidity_status, rating_status\nORDER BY count() DESC",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -342,7 +342,7 @@
           }
         ],
         "title": "Покрытие и качество данных",
-        "description": "Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.",
+        "description": "Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -667,6 +667,62 @@
               "selected": false,
               "text": "offer_assumed",
               "value": "offer_assumed"
+            }
+          ],
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "category",
+          "label": "Категория выпуска",
+          "skipUrlSync": false,
+          "description": "Категория по MOEX BONDTYPE/BONDSUBTYPE: классическая — возврат номинала по графику; структурная — выплата зависит от базового актива, номинал не гарантирован; линкер — индексируемый номинал; конвертируемая и бессрочная — без гарантированного возврата номинала в срок; не классифицирована — MOEX тип не указал. По умолчанию показаны только классические выпуски.",
+          "query": "Все,Классическая,Линкер,Структурная,Конвертируемая,Бессрочная,Не классифицирована",
+          "current": {
+            "selected": true,
+            "text": "Классическая",
+            "value": "Классическая"
+          },
+          "multi": false,
+          "allowCustomValue": true,
+          "options": [
+            {
+              "selected": false,
+              "text": "Все",
+              "value": "Все"
+            },
+            {
+              "selected": true,
+              "text": "Классическая",
+              "value": "Классическая"
+            },
+            {
+              "selected": false,
+              "text": "Линкер",
+              "value": "Линкер"
+            },
+            {
+              "selected": false,
+              "text": "Структурная",
+              "value": "Структурная"
+            },
+            {
+              "selected": false,
+              "text": "Конвертируемая",
+              "value": "Конвертируемая"
+            },
+            {
+              "selected": false,
+              "text": "Бессрочная",
+              "value": "Бессрочная"
+            },
+            {
+              "selected": false,
+              "text": "Не классифицирована",
+              "value": "Не классифицирована"
             }
           ],
           "includeAll": false,

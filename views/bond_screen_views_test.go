@@ -14,6 +14,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 	for _, want := range []string{
 		"v_bond_yield", "v_bond_liquidity", "v_bond_cashflow_calendar", "v_acra_ratings",
 		"credit_bucket", "duration_bucket", "term_bucket", "structure_bucket",
+		"bond_type", "bond_subtype", "bond_category",
 		"quality_bucket", "is_screenable", "is_clean_structure", "spread_to_curve_pp",
 	} {
 		if !strings.Contains(bondScreenView.Select, want) {
@@ -24,6 +25,32 @@ func TestBondScreenViewsContract(t *testing.T) {
 		if strings.TrimSpace(comment) == "" {
 			t.Fatalf("v_bond_screen column %q has no comment", name)
 		}
+	}
+	for _, want := range []string{
+		"bond_type = 'Структурная облигация', 'Структурная'",
+		"bond_type = 'Конвертируемая облигация', 'Конвертируемая'",
+		"bond_subtype = 'Бессрочные', 'Бессрочная'",
+		"bond_type = 'Линкер/облигация с индексируемым номиналом', 'Линкер'",
+		"'Дисконтная облигация'",
+		"'Амортизируемая облигация'",
+		"'Валютная облигация'",
+		"'Классическая'",
+		"'Не классифицирована'",
+	} {
+		if !strings.Contains(bondScreenView.Select, want) {
+			t.Fatalf("v_bond_screen bond_category mapping missing %q:\n%s", want, bondScreenView.Select)
+		}
+	}
+	idxStruct := strings.Index(bondScreenView.Select, "bond_type = 'Структурная облигация', 'Структурная'")
+	idxConvert := strings.Index(bondScreenView.Select, "bond_type = 'Конвертируемая облигация', 'Конвертируемая'")
+	idxPerpetual := strings.Index(bondScreenView.Select, "bond_subtype = 'Бессрочные', 'Бессрочная'")
+	idxLinker := strings.Index(bondScreenView.Select, "bond_type = 'Линкер/облигация с индексируемым номиналом', 'Линкер'")
+	idxClassic := strings.Index(bondScreenView.Select, "bond_type IN (")
+	idxFallback := strings.Index(bondScreenView.Select, "'Не классифицирована') AS bond_category")
+	if idxStruct < 0 || idxStruct >= idxConvert || idxConvert >= idxPerpetual || idxPerpetual >= idxLinker ||
+		idxLinker >= idxClassic || idxClassic >= idxFallback {
+		t.Fatalf("v_bond_screen mapping order changed: struct=%d convert=%d perpetual=%d linker=%d classic=%d fallback=%d",
+			idxStruct, idxConvert, idxPerpetual, idxLinker, idxClassic, idxFallback)
 	}
 	if len(bondTopView.Tables) != 1 || bondTopView.Tables[0] != bondScreenView.Name {
 		t.Fatalf("v_bond_top tables = %v", bondTopView.Tables)
@@ -41,6 +68,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 		"cost_total_per_lot", "cost_clean_per_lot", "nkd_per_lot",
 		"coupon_due_1d_per_lot", "coupon_due_7d_per_lot", "coupon_due_30d_per_lot",
 		"principal_due_1d_per_lot", "record_date_not_collected",
+		"bond_type", "bond_subtype", "bond_category",
 	} {
 		if !strings.Contains(bondCalculatorView.Select, want) {
 			t.Fatalf("v_bond_calculator missing %q:\n%s", want, bondCalculatorView.Select)

@@ -364,6 +364,31 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 **Не делать.** Не смешивать FX с рублёвым бюджетом и не прогнозировать курс; не считать
 купоны в окне гарантированным доходом без даты фиксации; не подменять рейтинг оценкой.
 
+### `ofz-market/1.13` — Категоризация облигаций и фильтр неклассических выпусков
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P0 |
+| Зависит от | `ofz-market/1.12` (PR #643, merged) |
+| Issue | [#652](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/652) |
+| Статус | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-16-bond-category-filter-design.md), [plan](superpowers/plans/2026-12-16-bond-category-filter.md) |
+
+**Цель.** Сохранить `BONDTYPE`/`BONDSUBTYPE` снимка MOEX в календаре и вывести
+`bond_category` в `v_bond_screen`/`v_bond_calculator`, чтобы дашборд `bond-calculator`
+фильтровал неклассические выпуски (структурные, конвертируемые, бессрочные, линкеры)
+и не показывал их в TOP по умолчанию.
+
+**Критерий приёмки.** `bond_type`/`bond_subtype` в `moex_bond_cashflows` и
+`v_bond_cashflow_calendar`; `bond_category` в экране и калькуляторе; переменная
+«Категория выпуска» на дашборде (default «Классическая»); `RU000A10EYK9` —
+`Структурная`; `make all`, `make docs-check`, `make grafana-validate`,
+`make grafana-build`; нет рекомендаций.
+
+**Не делать.** Не выдавать инвестиционные рекомендации, не подменять кредитный рейтинг
+категорией и не менять расчёт доходности в этом пункте.
+
 ---
 
 ## 5. Данные и витрины
@@ -444,5 +469,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.6` | 🔶 In Review: дашборд `transaq-trades` собран кодом (5 панелей в 2 рядах), артефакт `dashboard/transaq-trades.json`; приёмка — этим PR |
 | `ofz-market/1.7` | 🔶 In Review: живая приёмка 2026-11-04 — 7 фьючерсов (`future`) и 3 фонда (`fund`) в `v_transaq_net_flows_daily`; объём MXZ6/MMZ6/RIZ6/IMOEXF сходится с MOEX ISS в пределах 0,2 % по контрактам и рублям; бакеты с деплоя экспортёра пересчитаны `TRANSAQ_NET_FLOWS_RECOMPUTE_FROM`; деплой дашборда `transaq-trades` — за владельцем |
 | `ofz-market/1.12` | 🔶 In Review — issue [#642](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/642) |
+| `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.

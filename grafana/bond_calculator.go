@@ -25,6 +25,7 @@ const bcScreenFilters = `AND ('${class}' = 'Все'
     AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')
     AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')
     AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')
+    AND ('${category}' = 'Все' OR bond_category = '${category}')
     AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'
          OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))`
 
@@ -107,6 +108,7 @@ const bcTopSQL = `SELECT
     credit_bucket AS "Кредит",
     duration_bucket AS "Дюрация",
     term_bucket AS "Срок",
+    bond_category AS "Категория",
     round(buy_price, 2) AS "Цена, % номинала",
     buy_price_source AS "Источник цены",
     round(cost_total_per_lot, 2) AS "Лот с НКД, валюта выпуска",
@@ -136,6 +138,7 @@ const bcHorizonSQL = `SELECT
     currency AS "Валюта",
     rating AS "Рейтинг",
     credit_bucket AS "Кредит",
+    bond_category AS "Категория",
     round(multiIf('${horizon}' = '1', coupon_due_1d_per_lot,
                   '${horizon}' = '7', coupon_due_7d_per_lot,
                   coupon_due_30d_per_lot), 2) AS "Купон в окне на лот, ₽",
@@ -234,6 +237,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithVariable(bcCustomVariable("credit", "Кредитный срез", "Все,ОФЗ,AAA–AA,A–BBB,BB и ниже,без рейтинга/отозван", "Все", "Кредитный рейтинг ACRA; отсутствие рейтинга не равно высокому риску")).
 		WithVariable(bcCustomVariable("duration", "Дюрация", "Все,<=1 года,1–3,3–5,>5,н/д", "Все", "Модифицированная дюрация к выбранному горизонту; смотри duration_basis")).
 		WithVariable(bcCustomVariable("structure", "Структура", "Все,fixed,floating,indexed,amortizing,offer_assumed", "Все", "Тип купона и структурные оговорки")).
+		WithVariable(bcCustomVariable("category", "Категория выпуска", "Все,Классическая,Линкер,Структурная,Конвертируемая,Бессрочная,Не классифицирована", "Классическая", "Категория по MOEX BONDTYPE/BONDSUBTYPE: классическая — возврат номинала по графику; структурная — выплата зависит от базового актива, номинал не гарантирован; линкер — индексируемый номинал; конвертируемая и бессрочная — без гарантированного возврата номинала в срок; не классифицирована — MOEX тип не указал. По умолчанию показаны только классические выпуски.")).
 		WithVariable(bcCustomVariable("quality", "Качество/исполнение", "Все,clean,medium_flags,high_flags,illiquid,not_ok", "Все", "Расчёт, ликвидность и эвристики risk_flags")).
 		WithRow(dashboard.NewRowBuilder("Сценарий и покрытие").Id(bcHeaderRowID)).
 		WithPanel(bcStatPanel(1, "Сценарий: покрытие данных и ориентиры",
@@ -263,7 +267,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(5).
 			Title("TOP-N среза: что помещается в бюджет").
-			Description("TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
+			Description("TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров и категории выпуска. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
 				"право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
 			Span(spanFull).
 			Height(12).
@@ -279,7 +283,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(7).
 			Title("Покрытие и качество данных").
-			Description("Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
+			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
 			Span(spanHalf).
 			Height(10).
 			WithTarget(tableQuery("A", bcDataQualitySQL)))

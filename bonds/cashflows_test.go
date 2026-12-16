@@ -60,11 +60,41 @@ func TestParseBoardSecurities(t *testing.T) {
 	if gas.ListLevel != "3" {
 		t.Fatalf("BYM000001818 list_level = %q, want 3", gas.ListLevel)
 	}
+	if gas.BondType != "Валютная облигация" || gas.BondSubtype != "До погашения" {
+		t.Fatalf("BYM000001818 bond type/subtype = %q/%q", gas.BondType, gas.BondSubtype)
+	}
 	if got := gas.Maturity.Format("2006-01-02"); got != "2027-06-29" {
 		t.Fatalf("maturity = %s, want 2027-06-29", got)
 	}
 	if _, ok := byID["RU000A0JXTS9"]; ok {
 		t.Fatal("sovereign SECTYPE=3 must be excluded from TQCB")
+	}
+}
+
+func TestParseBoardSecuritiesKeepsStructuralAndEmptyBondType(t *testing.T) {
+	block := issBlock{
+		Columns: []string{"SECID", "SHORTNAME", "MATDATE", "STATUS", "FACEUNIT", "SECTYPE", "FACEVALUE", "BONDTYPE", "BONDSUBTYPE"},
+		Data: [][]any{
+			{"RU000A10EYK9", "СбКИБ1P621", "2027-03-09", "A", "SUR", "6", 1000.0, "Структурная облигация", "До погашения"},
+			{"RU000EMPTY01", "Без типа", "2027-03-09", "A", "SUR", "6", 1000.0, nil, ""},
+		},
+	}
+	got, err := parseBoardSecurities(block, boardTQCB, date(2026, time.December, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("securities = %d, want 2: %+v", len(got), got)
+	}
+	byID := map[string]boardSecurity{}
+	for _, sec := range got {
+		byID[sec.SecID] = sec
+	}
+	if sec := byID["RU000A10EYK9"]; sec.BondType != "Структурная облигация" || sec.BondSubtype != "До погашения" {
+		t.Fatalf("structural bond type/subtype = %q/%q", sec.BondType, sec.BondSubtype)
+	}
+	if sec := byID["RU000EMPTY01"]; sec.BondType != "" || sec.BondSubtype != "" {
+		t.Fatalf("empty bond type/subtype = %q/%q, want empty", sec.BondType, sec.BondSubtype)
 	}
 }
 
@@ -93,6 +123,8 @@ func TestParseBondizationCouponsAmortizationsOffers(t *testing.T) {
 		Currency:       "USD",
 		FaceValue:      1000,
 		Maturity:       date(2027, time.March, 23),
+		BondType:       "Валютная облигация",
+		BondSubtype:    "До погашения",
 	}
 	rows, err := parseBondization(sec, map[string]issBlock{
 		"coupons":       gas.Coupons,
@@ -126,6 +158,9 @@ func TestParseBondizationCouponsAmortizationsOffers(t *testing.T) {
 	}
 	if last.IssueHash != "hash-1" || last.Source != cashflowSource {
 		t.Fatalf("row provenance = %+v", last)
+	}
+	if last.BondType != "Валютная облигация" || last.BondSubtype != "До погашения" {
+		t.Fatalf("row bond type/subtype = %q/%q", last.BondType, last.BondSubtype)
 	}
 }
 
@@ -316,6 +351,18 @@ func TestIssueHashStableAndSensitive(t *testing.T) {
 	sec.ListLevel = "2"
 	if issueHash(sec) == withLevel {
 		t.Fatal("issueHash ignored list level change")
+	}
+	sec.BondType = "Структурная облигация"
+	withType := issueHash(sec)
+	sec.BondType = ""
+	if issueHash(sec) == withType {
+		t.Fatal("issueHash ignored bond type change")
+	}
+	sec.BondSubtype = "Бессрочные"
+	withSubtype := issueHash(sec)
+	sec.BondSubtype = ""
+	if issueHash(sec) == withSubtype {
+		t.Fatal("issueHash ignored bond subtype change")
 	}
 	sec.FaceValue = 1001
 	if changed := issueHash(sec); changed == first {

@@ -13,7 +13,7 @@ var vBondCashflowCalendar = util.View{
     GROUP BY secid
 )
 SELECT c.secid, c.isin, c.board, c.list_level, c.short_name, c.sec_name, c.instrument_type, c.currency,
-       c.coupon_type, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
+       c.coupon_type, c.bond_type, c.bond_subtype, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
        c.price, c.offer_type, c.issue_hash, c.source, c.updated_at
 FROM moex_bond_cashflows AS c FINAL
 INNER JOIN latest AS l
@@ -36,6 +36,8 @@ INNER JOIN latest AS l
 		"instrument_type": "ofz_bond — ОФЗ; corporate_bond — TQCB-выпуск (точная классификация MOEX TYPE — в витрине доходности)",
 		"currency":        "Валюта номинала: RUB, USD, CNY, EUR, CHF",
 		"coupon_type":     "Тип купона по BONDTYPE/COUPON_DETAILS MOEX: fixed — фиксированный; floating — привязан к ставке (ключевая, RUONIA, ИПЦ), будущие суммы — проекция MOEX по текущему значению; indexed — линкер с индексируемым номиналом; пусто — MOEX тип не указал",
+		"bond_type":       "BONDTYPE снимка доски MOEX: вид облигации как указал MOEX (например, «Структурная облигация», «Облигация с фиксированным (известным) купоном»); пусто — MOEX не указал",
+		"bond_subtype":    "BONDSUBTYPE снимка доски MOEX: «До погашения», «До оферты (put)», «До оферты (call)», «Бессрочные»; пусто — MOEX не указал",
 		"face_value":      "Номинал на дату снимка, в валюте выпуска",
 		"kind":            "Тип события: coupon — купон; amortization — амортизация; maturity — погашение; put/call/offer — оферта",
 		"date":            "Дата денежного потока или оферты",

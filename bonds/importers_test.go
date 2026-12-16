@@ -26,7 +26,7 @@ func TestMoexBondCashflowsDDL(t *testing.T) {
 		"amount_rub Nullable(Float64)",
 		"price Nullable(Float64)",
 		"issue_hash String",
-		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),",
+		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),\n    bond_type LowCardinality(String),\n    bond_subtype LowCardinality(String),\n    face_value Float64,",
 		"ReplacingMergeTree(updated_at)",
 		"ORDER BY (secid, kind, cashflow_date, offer_type)",
 	} {
@@ -75,6 +75,11 @@ func TestBondCashflowView(t *testing.T) {
 	}
 	if !strings.Contains(vBondCashflowCalendar.Select, "c.list_level") {
 		t.Fatalf("view does not expose list_level:\n%s", vBondCashflowCalendar.Select)
+	}
+	for _, field := range []string{"c.bond_type", "c.bond_subtype"} {
+		if !strings.Contains(vBondCashflowCalendar.Select, field) {
+			t.Fatalf("view does not expose %s:\n%s", field, vBondCashflowCalendar.Select)
+		}
 	}
 	if strings.Contains(vBondCashflowCalendar.Select, "FROM cbr_") || strings.Contains(vBondCashflowCalendar.Select, "FROM transaq_") {
 		t.Fatalf("view reads a raw source:\n%s", vBondCashflowCalendar.Select)
@@ -377,6 +382,28 @@ func TestBuildBondYieldRowsUsesTransaqCurrencyAndPrice(t *testing.T) {
 	}
 	if row.MaturityDate.IsZero() || !row.MaturityDate.Equal(date(2027, time.January, 1)) {
 		t.Fatalf("maturity = %s", row.MaturityDate)
+	}
+}
+
+func TestBondTypeMigrationsKeepDDLOrder(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stmt string
+		want []string
+	}{
+		"moex_bond_cashflows bond_type": {
+			stmt: moexBondCashflowsMigrateBondType,
+			want: []string{"ADD COLUMN IF NOT EXISTS bond_type LowCardinality(String)", "AFTER coupon_type"},
+		},
+		"moex_bond_cashflows bond_subtype": {
+			stmt: moexBondCashflowsMigrateBondSubtype,
+			want: []string{"ADD COLUMN IF NOT EXISTS bond_subtype LowCardinality(String)", "AFTER bond_type"},
+		},
+	} {
+		for _, want := range tc.want {
+			if !strings.Contains(tc.stmt, want) {
+				t.Fatalf("%s migration %q does not contain %q", name, tc.stmt, want)
+			}
+		}
 	}
 }
 
