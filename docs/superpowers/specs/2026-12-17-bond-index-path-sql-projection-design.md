@@ -216,7 +216,7 @@ ORDER BY (date, day)
 Новые колонки (идемпотентные миграции `ADD COLUMN IF NOT EXISTS … AFTER`, комментарии,
 `v_bond_coupon_projection` их отдаёт):
 
-- `window LowCardinality(String)` — `same_0|same_5|same_7|previous`;
+- `index_window LowCardinality(String)` — `same_0|same_5|same_7|previous` (не `window`: ключевое слово ClickHouse);
 - `accrual LowCardinality(String)` — `simple|compound`;
 - `path_conflict UInt8` — окно прогнозного купона задевает дни с `path_conflict = 1`.
 
