@@ -19,6 +19,15 @@ steps:
       interval_sec: 300
     continue_on:
       failure: true
+  - id: ofz_term_premium
+    run: "$ROSSTAT_IMPORT_BIN"
+    env:
+      - CLICKHOUSE_IMPORT_STAT=ofz_term_premium
+    retry_policy:
+      limit: 3
+      interval_sec: 300
+    continue_on:
+      failure: true
   - id: bond_yield
     run: "$ROSSTAT_IMPORT_BIN"
     env:
