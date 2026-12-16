@@ -162,6 +162,13 @@ func (s *ofzTermPremium) publish(ctx context.Context, conn driver.Conn) error {
 	if err := util.UpsertSeriesCatalog(ctx, conn, ofzTermPremiumSeriesMeta()); err != nil {
 		return fmt.Errorf("%s: series catalog: %w", ofzTermPremiumTable, err)
 	}
+	created, err := util.CreateView(ctx, conn, vOfzMacroRegime)
+	if err != nil {
+		return fmt.Errorf("%s: view %s: %w", ofzTermPremiumTable, vOfzMacroRegime.Name, err)
+	}
+	if !created {
+		return fmt.Errorf("%s: view %s was not created", ofzTermPremiumTable, vOfzMacroRegime.Name)
+	}
 	return nil
 }
 

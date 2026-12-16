@@ -16,8 +16,14 @@ import (
 
 func liveOpen(t *testing.T) (context.Context, driver.Conn) {
 	t.Helper()
-	if os.Getenv("BOND_PROJECTION_LIVE") != "1" {
-		t.Skip("set BOND_PROJECTION_LIVE=1 and CLICKHOUSE_URL for live projection checks")
+	return liveOpenEnv(t, "BOND_PROJECTION_LIVE")
+}
+
+// liveOpenEnv — подключение к рабочей базе для живых проверок под флагом env=1 (только чтение).
+func liveOpenEnv(t *testing.T, env string) (context.Context, driver.Conn) {
+	t.Helper()
+	if os.Getenv(env) != "1" {
+		t.Skipf("set %s=1 and CLICKHOUSE_URL for live checks", env)
 	}
 	dsn := os.Getenv("CLICKHOUSE_URL")
 	if dsn == "" {
