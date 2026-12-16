@@ -13,7 +13,7 @@ var vBondCashflowCalendar = util.View{
     GROUP BY secid
 )
 SELECT c.secid, c.isin, c.board, c.list_level, c.short_name, c.sec_name, c.instrument_type, c.currency,
-       c.coupon_type, c.bond_type, c.bond_subtype, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
+       c.coupon_type, c.bond_type, c.bond_subtype, c.coupon_details, c.coupon_percent, c.face_value, c.kind, c.cashflow_date AS date, c.period_start, c.amount, c.amount_rub,
        c.price, c.offer_type, c.issue_hash, c.source, c.updated_at
 FROM moex_bond_cashflows AS c FINAL
 INNER JOIN latest AS l
@@ -38,6 +38,8 @@ INNER JOIN latest AS l
 		"coupon_type":     "Тип купона по BONDTYPE/COUPON_DETAILS MOEX: fixed — фиксированный; floating — привязан к ставке (ключевая, RUONIA, ИПЦ), будущие суммы — проекция MOEX по текущему значению; indexed — линкер с индексируемым номиналом; пусто — MOEX тип не указал",
 		"bond_type":       "BONDTYPE снимка доски MOEX: вид облигации как указал MOEX (например, «Структурная облигация», «Облигация с фиксированным (известным) купоном»); пусто — MOEX не указал",
 		"bond_subtype":    "BONDSUBTYPE снимка доски MOEX: «До погашения», «До оферты (put)», «До оферты (call)», «Бессрочные»; пусто — MOEX не указал",
+		"coupon_details":  "COUPON_DETAILS снимка доски MOEX: база купона («Ключевая ставка», «Ставка RUONIA», «Срочная ставка RUONIA 3m», «ИПЦ» и т.п.) для флоатеров; пусто — MOEX не указал",
+		"coupon_percent":  "COUPONPERCENT снимка доски MOEX: текущая ставка купона, % годовых; NULL — MOEX не указал (например, у части ОФЗ-ПК); это не прогноз будущих купонов",
 		"face_value":      "Номинал на дату снимка, в валюте выпуска",
 		"kind":            "Тип события: coupon — купон; amortization — амортизация; maturity — погашение; put/call/offer — оферта",
 		"date":            "Дата денежного потока или оферты",
@@ -172,9 +174,9 @@ func bondYieldColumnComments() map[string]string {
 		"trade_count":                  "0 при дневных ценах: transaq_trades в калькуляторе не используется",
 		"last_trade_time":              "NULL при дневных ценах",
 		"liquidity_status":             "daily — цена из дневной свечи Transaq; none — цены нет (исторические значения traded/quoted/stale сохранены для старых снимков)",
-		"risk_flags":                   "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, price_stale (>7 дней от дневной свечи), put_within_90d, amortizing, yield_outlier, offer_price_assumed, floating_coupon_assumed, indexed_nominal. Это не кредитный рейтинг",
+		"risk_flags":                   "CSV эвристик риска: high_yield_gt_40, very_high_yield_gt_80, price_stale (>7 дней от дневной свечи), put_within_90d, amortizing, yield_outlier, offer_price_assumed, floating_coupon_assumed, floating_coupon_projected (купон флоатера — расчёт по траектории ключевой ставки/прогнозу ЦБ), indexed_nominal. Это не кредитный рейтинг",
 		"risk_level":                   "high/medium/low по risk_flags; агрегированная эвристика, не оценка кредитоспособности",
-		"calculation_status":           "ok — доходность посчитана; no_price — нет цены; unknown_coupon — будущий купон без суммы; missing_schedule — нет графика; missing_accrued — нет НКД; no_solution — бисекция не нашла корень; unsupported_perpetual — бессрочный выпуск",
+		"calculation_status":           "ok — доходность посчитана (включая расчётные купоны флоатеров по траектории ключевой ставки); no_price — нет цены; unknown_coupon — будущий купон без суммы (ИПЦ/без истории/нет прогноза); missing_schedule — нет графика; missing_accrued — нет НКД; no_solution — бисекция не нашла корень; unsupported_perpetual — бессрочный выпуск",
 		"settle_date":                  "Дата расчётов T+1 (следующий будний день после date, Europe/Moscow); праздники не моделируются",
 		"lot_size":                     "Размер лота из transaq_securities (снимок каталога, без as-of); NULL — неизвестен, подстановка 1 запрещена",
 		"buy_price":                    "Цена для расчёта buy_*: дневная clean_price (ask не используется); % номинала",
@@ -247,6 +249,49 @@ WHERE l.board IN ('TQCB', 'TQOB')`,
 		"days_since_last_trade": "Дней от последней сделки в окне 90 дней до даты расчёта; NULL — сделок в окне нет",
 		"quote_time":            "Время последней котировки (окно 7 дней, Europe/Moscow); NULL — котировки нет",
 		"quote_age_sec":         "Возраст последней котировки на момент импорта, секунд; NULL — котировки нет",
+		"updated_at":            "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",
+	},
+}
+
+var vBondCouponProjection = util.View{
+	Name:   "v_bond_coupon_projection",
+	Tables: []string{bondCouponProjectionTable},
+	Select: `SELECT p.date, p.secid, p.cashflow_date, p.period_start, p.period_end, p.face_value,
+       p.base_index, p.lag_mode, p.spread_pp, p.index_avg_pct, p.projected_rate_pct, p.projected_amount,
+       p.history_periods, p.fit_error_pp, p.status, p.method,
+       p.forecast_release_date, p.current_key_rate, p.next_meeting_date, p.updated_at
+FROM bond_coupon_projection AS p FINAL
+INNER JOIN (
+    SELECT max(date) AS date FROM bond_coupon_projection FINAL
+) AS l ON p.date = l.date`,
+	Comment: "Расчётные (прогнозные) будущие купоны флоатеров на дату снимка date: траектория ключевой " +
+		"ставки строится из фактического cbr_key_rate до даты расчёта, удержания текущей ставки до " +
+		"следующего заседания ЦБ и последнего доступного на дату выпуска v_cbr_mt_forecast " +
+		"(key_rate_avg, середина диапазона, линейные якоря на 1 июля); для базы RUONIA — фактический " +
+		"cbr_ruania_ruo до даты расчёта и ключевая ставка плюс медианный спред после неё. Спред выпуска " +
+		"калибруется по известным прошлым купонам (lag_mode same/previous). Это оценка, а не " +
+		"гарантированный купон и не инвестиционная рекомендация; в расчёт доходности идут только строки " +
+		"status='ok'.",
+	Columns: map[string]string{
+		"date":                  "Дата снимка расчёта (МСК), не дата купона",
+		"secid":                 "Код выпуска MOEX (SECID)",
+		"cashflow_date":         "Дата будущего купона, для которого построена проекция",
+		"period_start":          "Начало купонного периода из графика MOEX; NULL — не указано",
+		"period_end":            "Конец купонного периода (равен cashflow_date)",
+		"face_value":            "Номинал (остаток после амортизаций) на начало купонного периода, валюта выпуска",
+		"base_index":            "База купона: key_rate — ключевая ставка ЦБ; ruonia — RUONIA; пусто — база не определена",
+		"lag_mode":              "same — средний индекс текущего периода; previous — предыдущего периода (как у части ОФЗ-ПК)",
+		"spread_pp":             "Спред купона к индексу, п.п.: медиана по известным купонам выпуска; NULL — не откалиброван",
+		"index_avg_pct":         "Средний индекс за выбранное окно периода, % годовых (факт до даты расчёта + траектория после)",
+		"projected_rate_pct":    "Расчётная ставка купона: index_avg_pct + spread_pp, % годовых; NULL — проекции нет",
+		"projected_amount":      "Расчётная сумма купона на одну облигацию, валюта выпуска: face × rate × дни / 365; NULL — проекции нет",
+		"history_periods":       "Число известных прошлых купонов, использованных для калибровки (до 8); 0 — fallback по coupon_percent",
+		"fit_error_pp":          "Медиана абсолютных отклонений спреда от медианы, п.п.; выше 0.75 — status='high_error'; NULL — нет оценки",
+		"status":                "ok — проекция пригодна для расчёта; unsupported_base — ИПЦ/неподдержанная база; insufficient_history — мало данных; high_error — разброс спреда выше порога; no_forecast — нет выпуска прогноза ЦБ на дату",
+		"method":                "history — калибровка по известным купонам; coupon_percent — fallback по текущей ставке снимка MOEX",
+		"forecast_release_date": "Дата выпуска v_cbr_mt_forecast, использованного для траектории (≤ date); NULL — не использовался",
+		"current_key_rate":      "Ключевая ставка на дату снимка (последнее фактическое значение cbr_key_rate), % годовых",
+		"next_meeting_date":     "Дата следующего заседания ЦБ по ключевой ставке из v_events_calendar; NULL — нет в календаре",
 		"updated_at":            "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",
 	},
 }

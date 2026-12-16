@@ -71,6 +71,33 @@ func TestParseBoardSecurities(t *testing.T) {
 	}
 }
 
+func TestParseBoardSecuritiesKeepsCouponDetailsAndPercent(t *testing.T) {
+	var response struct {
+		Securities issBlock `json:"securities"`
+	}
+	readJSONFile(t, "tqcb_securities.json", &response)
+
+	got, err := parseBoardSecurities(response.Securities, boardTQCB, date(2026, time.December, 6))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gas boardSecurity
+	for _, sec := range got {
+		if sec.SecID == "BYM000001818" {
+			gas = sec
+		}
+	}
+	if gas.CouponDetails != "Фиксированный с известными купонами" {
+		t.Fatalf("coupon_details = %q", gas.CouponDetails)
+	}
+	if gas.CouponPercent == nil || *gas.CouponPercent != 7.625 {
+		t.Fatalf("coupon_percent = %v, want 7.625", gas.CouponPercent)
+	}
+	if cashflowParserVersion != "7" {
+		t.Fatalf("parser version = %q, want 7", cashflowParserVersion)
+	}
+}
+
 func TestParseBoardSecuritiesKeepsStructuralAndEmptyBondType(t *testing.T) {
 	block := issBlock{
 		Columns: []string{"SECID", "SHORTNAME", "MATDATE", "STATUS", "FACEUNIT", "SECTYPE", "FACEVALUE", "BONDTYPE", "BONDSUBTYPE"},

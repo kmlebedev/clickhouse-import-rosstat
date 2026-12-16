@@ -26,7 +26,7 @@ func TestMoexBondCashflowsDDL(t *testing.T) {
 		"amount_rub Nullable(Float64)",
 		"price Nullable(Float64)",
 		"issue_hash String",
-		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),\n    bond_type LowCardinality(String),\n    bond_subtype LowCardinality(String),\n    face_value Float64,",
+		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),\n    bond_type LowCardinality(String),\n    bond_subtype LowCardinality(String),\n    coupon_details LowCardinality(String),\n    coupon_percent Nullable(Float64),\n    face_value Float64,",
 		"ReplacingMergeTree(updated_at)",
 		"ORDER BY (secid, kind, cashflow_date, offer_type)",
 	} {
@@ -52,8 +52,8 @@ func TestMoexBondCashflowsRegisteredOnce(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("moex_bond_cashflows registered %d times, want 1", found)
 	}
-	if len(bondImporters) != 3 {
-		t.Fatalf("package registry = %d importers, want 3", len(bondImporters))
+	if len(bondImporters) != 4 {
+		t.Fatalf("package registry = %d importers, want 4", len(bondImporters))
 	}
 }
 
@@ -76,7 +76,7 @@ func TestBondCashflowView(t *testing.T) {
 	if !strings.Contains(vBondCashflowCalendar.Select, "c.list_level") {
 		t.Fatalf("view does not expose list_level:\n%s", vBondCashflowCalendar.Select)
 	}
-	for _, field := range []string{"c.bond_type", "c.bond_subtype"} {
+	for _, field := range []string{"c.bond_type", "c.bond_subtype", "c.coupon_details", "c.coupon_percent"} {
 		if !strings.Contains(vBondCashflowCalendar.Select, field) {
 			t.Fatalf("view does not expose %s:\n%s", field, vBondCashflowCalendar.Select)
 		}
@@ -397,6 +397,14 @@ func TestBondTypeMigrationsKeepDDLOrder(t *testing.T) {
 		"moex_bond_cashflows bond_subtype": {
 			stmt: moexBondCashflowsMigrateBondSubtype,
 			want: []string{"ADD COLUMN IF NOT EXISTS bond_subtype LowCardinality(String)", "AFTER bond_type"},
+		},
+		"moex_bond_cashflows coupon_details": {
+			stmt: moexBondCashflowsMigrateCouponDetails,
+			want: []string{"ADD COLUMN IF NOT EXISTS coupon_details LowCardinality(String)", "AFTER bond_subtype"},
+		},
+		"moex_bond_cashflows coupon_percent": {
+			stmt: moexBondCashflowsMigrateCouponPercent,
+			want: []string{"ADD COLUMN IF NOT EXISTS coupon_percent Nullable(Float64)", "AFTER coupon_details"},
 		},
 	} {
 		for _, want := range tc.want {

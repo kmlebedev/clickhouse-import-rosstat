@@ -26,7 +26,8 @@ const (
 	// "4": в строки пишется coupon_type.
 	// "5": в строки пишется list_level (LISTLEVEL снимка доски).
 	// "6": в строки пишутся bond_type и bond_subtype (BONDTYPE/BONDSUBTYPE снимка доски).
-	cashflowParserVersion = "6"
+	// "7": в строки пишутся coupon_details и coupon_percent снимка доски.
+	cashflowParserVersion = "7"
 
 	couponTypeFixed    = "fixed"
 	couponTypeFloating = "floating"
@@ -55,6 +56,7 @@ type boardSecurity struct {
 	Status         string
 	Maturity       time.Time
 	CouponDetails  string
+	CouponPercent  *float64
 	BondType       string
 	CouponType     string
 	BondSubtype    string
@@ -82,6 +84,8 @@ type cashflowRow struct {
 	CouponType     string
 	BondType       string
 	BondSubtype    string
+	CouponDetails  string
+	CouponPercent  *float64
 	FaceValue      float64
 	Kind           string
 	CashflowDate   time.Time
@@ -190,6 +194,7 @@ func parseBoardSecurities(block issBlock, board string, today time.Time) ([]boar
 			Status:         status,
 			Maturity:       maturity,
 			CouponDetails:  strings.TrimSpace(cellString(row, idxOf(idx, "COUPON_DETAILS"))),
+			CouponPercent:  cellFloatPtr(row, idxOf(idx, "COUPONPERCENT")),
 			BondType:       strings.TrimSpace(cellString(row, idxOf(idx, "BONDTYPE"))),
 			CouponType: classifyCouponType(cellString(row, idxOf(idx, "BONDTYPE")),
 				cellString(row, idxOf(idx, "COUPON_DETAILS"))),
@@ -234,6 +239,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 			CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+			CouponDetails: sec.CouponDetails, CouponPercent: sec.CouponPercent,
 			FaceValue: sec.FaceValue, Kind: "coupon", CashflowDate: d,
 			PeriodStart: cellDateOrZero(row, idxOf(couponIdx, "STARTDATE")),
 			Amount:      cellFloatPtr(row, couponValue), AmountRub: cellFloatPtr(row, couponValueRub),
@@ -262,6 +268,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 			SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 			SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 			CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+			CouponDetails: sec.CouponDetails, CouponPercent: sec.CouponPercent,
 			FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
 			Amount: cellFloatPtr(row, amortValue), AmountRub: cellFloatPtr(row, amortValueRub),
 			IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,
@@ -297,6 +304,7 @@ func parseBondization(sec boardSecurity, blocks map[string]issBlock, hash string
 				SecID: sec.SecID, Isin: sec.Isin, Board: sec.Board, ListLevel: sec.ListLevel, ShortName: sec.ShortName,
 				SecName: sec.SecName, InstrumentType: sec.InstrumentType, Currency: sec.Currency,
 				CouponType: sec.CouponType, BondType: sec.BondType, BondSubtype: sec.BondSubtype,
+				CouponDetails: sec.CouponDetails, CouponPercent: sec.CouponPercent,
 				FaceValue: sec.FaceValue, Kind: kind, CashflowDate: d,
 				Price: cellFloatPtr(row, offerPrice), OfferType: typ,
 				IssueHash: hash, Source: cashflowSource, UpdatedAt: updatedAt,

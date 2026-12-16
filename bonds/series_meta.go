@@ -150,3 +150,36 @@ func bondLiquiditySeriesMeta() []util.SeriesMeta {
 			"Возраст последней котировки (окно 7 дней) на момент импорта; NULL — котировки нет."),
 	}
 }
+
+const bondCouponProjectionOrigin = "bonds/bond_coupon_projection: v_bond_cashflow_calendar + " +
+	"v_cbr_macro (cbr_key_rate, cbr_ruania_ruo) + v_cbr_mt_forecast (key_rate_avg) + v_events_calendar"
+
+func bondCouponProjectionSeriesEntry(series, title, unit, description string) util.SeriesMeta {
+	return util.SeriesMeta{
+		Source:      bondCouponProjectionTable,
+		Series:      series,
+		Title:       title,
+		Unit:        unit,
+		Frequency:   "D",
+		Origin:      bondCouponProjectionOrigin,
+		Description: description,
+	}
+}
+
+func bondCouponProjectionSeriesMeta() []util.SeriesMeta {
+	return []util.SeriesMeta{
+		bondCouponProjectionSeriesEntry("projected_amount", "Расчётная сумма купона флоатера", "валюта выпуска",
+			"Прогнозная сумма будущего купона на одну облигацию по траектории ключевой ставки/RUONIA "+
+				"(текущая ставка до следующего заседания ЦБ + среднесрочный прогноз ЦБ key_rate_avg) и "+
+				"спреду выпуска, откалиброванному по известным купонам. Только status='ok'; это оценка, не гарантия."),
+		bondCouponProjectionSeriesEntry("projected_rate_pct", "Расчётная ставка купона флоатера", "% годовых",
+			"Средний индекс за купонный период (или предыдущий период для lag_mode='previous') плюс "+
+				"spread_pp. NULL — купон не спроецирован."),
+		bondCouponProjectionSeriesEntry("spread_pp", "Спред флоатера к индексу", "п.п.",
+			"Медиана разницы между ставкой известных купонов выпуска и средним индексом выбранного "+
+				"периода; для купонов с lag_mode='previous' индекс берётся за предыдущий период."),
+		bondCouponProjectionSeriesEntry("fit_error_pp", "Ошибка калибровки спреда", "п.п.",
+			"Медиана абсолютных отклонений спреда от медианы по известным купонам; выше 0.75 п.п. — "+
+				"status='high_error', купон не подменяется. NULL — истории недостаточно."),
+	}
+}

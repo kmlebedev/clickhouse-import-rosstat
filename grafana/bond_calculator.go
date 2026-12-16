@@ -258,7 +258,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			WithTarget(tableQuery("A", bcMatrixSQL))).
 		WithPanel(echartsPanel(4, "Доходность vs дюрация",
 			"Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — доходность к put/погашению, цвет — кредитный срез. "+
-				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. Не рекомендация.",
+				"Только is_screenable и чистая структура; выбросы и неликвид не скрываются. У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (флаг floating_coupon_projected); не рекомендация.",
 			bcScatterJS,
 			tableQuery("A", bcScatterSQL)).
 			Span(spanHalf).
@@ -268,7 +268,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			Id(5).
 			Title("TOP-N среза: что помещается в бюджет").
 			Description("TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров и категории выпуска. Лоты и остаток считаются от $budget; купон в окне — календарное событие, " +
-				"право на купон зависит от не собранной в данных даты фиксации. Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
+				"право на купон зависит от не собранной в данных даты фиксации. У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (floating_coupon_projected). Доходность и бюджет — до налогов и комиссий; это не рекомендация.").
 			Span(spanFull).
 			Height(12).
 			WithTarget(tableQuery("A", bcTopSQL))).
@@ -283,7 +283,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(7).
 			Title("Покрытие и качество данных").
-			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
+			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём; у флоатеров с расчётным купоном unknown_coupon заменяется на ok с флагом floating_coupon_projected.").
 			Span(spanHalf).
 			Height(10).
 			WithTarget(tableQuery("A", bcDataQualitySQL)))

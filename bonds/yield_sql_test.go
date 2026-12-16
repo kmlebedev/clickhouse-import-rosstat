@@ -15,7 +15,7 @@ import (
 )
 
 func TestBondYieldCalcQueryContract(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true)
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true)
 	if strings.Contains(q, "FROM transaq_trades") || strings.Contains(q, "FROM transaq_quotes") {
 		t.Fatal("calc SQL must not read transaq_trades/transaq_quotes")
 	}
@@ -30,6 +30,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 		"offer_price_assumed", "risk_flags",
 		"FROM transaq_candles FINAL", "period = 5", "date < toDate('2026-12-14')",
 		"date >= toDate('2026-12-14') - INTERVAL 120 DAY",
+		"FROM bond_coupon_projection FINAL", "projected_amount", "floating_coupon_projected", "estimated_coupon_dates",
 	} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("SQL query does not contain %q", want)
@@ -43,7 +44,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 // 17 с на 26.11 и таймаут 300 с на 26.2; линейная цепочка — ~1 с. Каждая CTE
 // читается ровно один раз.
 func TestBondYieldCalcQueryLinearCTEChain(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true)
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), true, true, true)
 	if strings.Contains(q, "UNION ALL") {
 		t.Fatal("calc SQL must not branch with UNION ALL")
 	}
@@ -65,7 +66,7 @@ func TestBondYieldCalcQueryLinearCTEChain(t *testing.T) {
 }
 
 func TestBondYieldCalcQueryEmptyTransaq(t *testing.T) {
-	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), false, false)
+	q := bondYieldCalcQuery(time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC), false, false, false)
 	for _, want := range []string{"secmeta AS", "candles AS", "WHERE 0"} {
 		if !strings.Contains(q, want) {
 			t.Fatalf("empty-source query does not contain %q", want)
@@ -280,7 +281,7 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 		}
 	}
 
-	query := bondYieldCalcQuery(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), true, true)
+	query := bondYieldCalcQuery(time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC), true, true, false)
 	rows, err := conn.Query(ctx, query)
 	if err != nil {
 		t.Fatal(err)
