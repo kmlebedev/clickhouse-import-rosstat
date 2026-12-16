@@ -46,9 +46,11 @@ func TestBondScreenViewsContract(t *testing.T) {
 	idxPerpetual := strings.Index(bondScreenView.Select, "bond_subtype = 'Бессрочные', 'Бессрочная'")
 	idxLinker := strings.Index(bondScreenView.Select, "bond_type = 'Линкер/облигация с индексируемым номиналом', 'Линкер'")
 	idxClassic := strings.Index(bondScreenView.Select, "bond_type IN (")
-	if idxStruct < 0 || idxStruct >= idxConvert || idxConvert >= idxPerpetual || idxPerpetual >= idxLinker || idxLinker >= idxClassic {
-		t.Fatalf("v_bond_screen mapping order changed: struct=%d convert=%d perpetual=%d linker=%d classic=%d",
-			idxStruct, idxConvert, idxPerpetual, idxLinker, idxClassic)
+	idxFallback := strings.Index(bondScreenView.Select, "'Не классифицирована') AS bond_category")
+	if idxStruct < 0 || idxStruct >= idxConvert || idxConvert >= idxPerpetual || idxPerpetual >= idxLinker ||
+		idxLinker >= idxClassic || idxClassic >= idxFallback {
+		t.Fatalf("v_bond_screen mapping order changed: struct=%d convert=%d perpetual=%d linker=%d classic=%d fallback=%d",
+			idxStruct, idxConvert, idxPerpetual, idxLinker, idxClassic, idxFallback)
 	}
 	if len(bondTopView.Tables) != 1 || bondTopView.Tables[0] != bondScreenView.Name {
 		t.Fatalf("v_bond_top tables = %v", bondTopView.Tables)

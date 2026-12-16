@@ -2286,6 +2286,7 @@ async def check(params, server_log):
             vdo = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n, uniqExact(secid) AS secids, "
                 "countIf(vdo_candidate = 1) AS candidates, "
+                "countIf(bond_category = 'Структурная') AS structural, "
                 "countIf(rating_status = 'missing') AS missing, "
                 "countIf(rating_status = 'active') AS active, "
                 "countIf(rating_status = 'withdrawn') AS withdrawn FROM v_vdo_issuer"}))
@@ -2293,6 +2294,7 @@ async def check(params, server_log):
             vdo_n = vdo_rows[0].get("n") if vdo_rows else None
             vdo_secids = vdo_rows[0].get("secids") if vdo_rows else None
             vdo_candidates = vdo_rows[0].get("candidates") if vdo_rows else None
+            vdo_structural = vdo_rows[0].get("structural") if vdo_rows else None
             vdo_missing = vdo_rows[0].get("missing") if vdo_rows else None
             vdo_active = vdo_rows[0].get("active") if vdo_rows else None
             vdo_withdrawn = vdo_rows[0].get("withdrawn") if vdo_rows else None
@@ -2301,7 +2303,8 @@ async def check(params, server_log):
                               "make import STAT=acra_ratings (после bonds)")
             else:
                 vdo_detail = (f"строк: {vdo_n}, выпусков: {vdo_secids}, кандидатов: {vdo_candidates}, "
-                              f"missing: {vdo_missing}, active: {vdo_active}, withdrawn: {vdo_withdrawn}")
+                              f"структурных: {vdo_structural}, missing: {vdo_missing}, "
+                              f"active: {vdo_active}, withdrawn: {vdo_withdrawn}")
                 if (vdo_n or 0) == 0:
                     vdo_detail += " — прогнать make import STAT=acra_ratings"
                 elif (vdo_candidates or 0) == 0:
