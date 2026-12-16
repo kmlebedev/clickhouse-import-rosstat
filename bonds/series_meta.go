@@ -151,8 +151,8 @@ func bondLiquiditySeriesMeta() []util.SeriesMeta {
 	}
 }
 
-const bondCouponProjectionOrigin = "bonds/bond_coupon_projection: v_bond_cashflow_calendar + " +
-	"v_cbr_macro (cbr_key_rate, cbr_ruania_ruo) + v_cbr_mt_forecast (key_rate_avg) + v_events_calendar"
+const bondCouponProjectionOrigin = "bonds/bond_coupon_projection: v_bond_cashflow_calendar + bond_index_path " +
+	"(v_cbr_macro, keyrate_futures, v_cbr_mt_forecast key_rate_avg, v_events_calendar)"
 
 func bondCouponProjectionSeriesEntry(series, title, unit, description string) util.SeriesMeta {
 	return util.SeriesMeta{
@@ -170,11 +170,12 @@ func bondCouponProjectionSeriesMeta() []util.SeriesMeta {
 	return []util.SeriesMeta{
 		bondCouponProjectionSeriesEntry("projected_amount", "Расчётная сумма купона флоатера", "валюта выпуска",
 			"Прогнозная сумма будущего купона на одну облигацию по траектории ключевой ставки/RUONIA "+
-				"(текущая ставка до следующего заседания ЦБ + среднесрочный прогноз ЦБ key_rate_avg) и "+
-				"спреду выпуска, откалиброванному по известным купонам. Только status='ok'; это оценка, не гарантия."),
+				"(фьючерсы MOEX KEYRATE на ближайшие заседания, далее прогноз ЦБ key_rate_avg, подогнанный под "+
+				"средние за год) и спреду выпуска, откалиброванному по известным купонам. Только status='ok'; "+
+				"это оценка, не гарантия."),
 		bondCouponProjectionSeriesEntry("projected_rate_pct", "Расчётная ставка купона флоатера", "% годовых",
-			"Средний индекс за купонный период (или предыдущий период для lag_mode='previous') плюс "+
-				"spread_pp. NULL — купон не спроецирован."),
+			"Средний индекс за окно index_window (период, период со сдвигом на 5/7 рабочих дней или предыдущий "+
+				"период; простое или сложное начисление) плюс spread_pp. NULL — купон не спроецирован."),
 		bondCouponProjectionSeriesEntry("spread_pp", "Спред флоатера к индексу", "п.п.",
 			"Медиана разницы между ставкой известных купонов выпуска и средним индексом выбранного "+
 				"периода; для купонов с lag_mode='previous' индекс берётся за предыдущий период. "+

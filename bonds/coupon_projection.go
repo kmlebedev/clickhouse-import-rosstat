@@ -421,7 +421,6 @@ func buildProjectionModel(bond projectionBond, path *indexPath, calcDate time.Ti
 
 	type fit struct {
 		candidate projectionCandidate
-		order     int
 		spread    float64
 		fitError  float64
 		history   int

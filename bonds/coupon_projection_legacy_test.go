@@ -9,15 +9,6 @@ import (
 	"time"
 )
 
-// legacyProjectionInput — вход траектории 1.14.
-type legacyProjectionInput struct {
-	CalcDate    time.Time
-	KeyRate     []projectionPoint
-	Ruonia      []projectionPoint
-	Forecast    *keyRateForecast
-	NextMeeting time.Time
-}
-
 type projectionAnchor struct {
 	Date  time.Time
 	Value float64
@@ -30,14 +21,6 @@ type keyRatePath struct {
 	startDate  time.Time
 	startValue float64
 	anchors    []projectionAnchor
-}
-
-type projectionIndex struct {
-	calcDate     time.Time
-	keyRate      []projectionPoint
-	ruonia       []projectionPoint
-	keyPath      *keyRatePath
-	ruoniaSpread float64
 }
 
 func computeKeyRatePath(calcDate time.Time, actual []projectionPoint, current float64, nextMeeting time.Time, forecast *keyRateForecast) *keyRatePath {
@@ -114,57 +97,6 @@ func (p *keyRatePath) valueOn(day time.Time) float64 {
 		prevValue = anchor.Value
 	}
 	return prevValue
-}
-
-func newProjectionIndex(input legacyProjectionInput, currentKeyRate float64) *projectionIndex {
-	calcDate := dateOnly(input.CalcDate)
-	keyActual := normalizeProjectionPoints(input.KeyRate, calcDate)
-	ruoniaActual := normalizeProjectionPoints(input.Ruonia, calcDate)
-	path := computeKeyRatePath(calcDate, keyActual, currentKeyRate, input.NextMeeting, input.Forecast)
-	return &projectionIndex{
-		calcDate:     calcDate,
-		keyRate:      keyActual,
-		ruonia:       ruoniaActual,
-		keyPath:      path,
-		ruoniaSpread: trailingRuoniaSpread(keyActual, ruoniaActual, calcDate, projectionRuoniaSpreadWindow),
-	}
-}
-
-func (idx *projectionIndex) valueOn(base string, day time.Time) (float64, bool) {
-	day = dateOnly(day)
-	if !day.After(idx.calcDate) {
-		if base == projectionBaseRuonia {
-			return projectionActualAt(idx.ruonia, day)
-		}
-		return projectionActualAt(idx.keyRate, day)
-	}
-	value := idx.keyPath.valueOn(day)
-	if base == projectionBaseRuonia {
-		value += idx.ruoniaSpread
-	}
-	return value, true
-}
-
-func (idx *projectionIndex) average(base string, start, end time.Time) (float64, bool) {
-	start = dateOnly(start)
-	end = dateOnly(end)
-	if !start.Before(end) {
-		return 0, false
-	}
-	var sum float64
-	var days int
-	for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
-		value, ok := idx.valueOn(base, day)
-		if !ok {
-			return 0, false
-		}
-		sum += value
-		days++
-	}
-	if days == 0 {
-		return 0, false
-	}
-	return sum / float64(days), true
 }
 
 func TestCouponProjectionKeyRatePath(t *testing.T) {

@@ -20,7 +20,7 @@
 | `key-rate` | [ROADMAP_KEY_RATE.md](ROADMAP_KEY_RATE.md) | контур прогноза ключевой ставки; ЦБ-источники, модель ставки, news-ленты контура | `1.1`–`1.11`, `phase-2-<тема>`, `phase-4-<тема>` |
 | `infra` | [ROADMAP_INFRA.md](ROADMAP_INFRA.md) | общая инфраструктура, не принадлежит ни одному треку | `1.1`–`1.5`, `2.1`–`2.3`, `3.1`–`3.5`, `4.1`–`4.5`, `5.1`–`5.15` |
 | `real-estate` | [ROADMAP_REAL_ESTATE.md](ROADMAP_REAL_ESTATE.md) | недвижимость как канал трансмиссии кредита: цена кредита, объёмы и ДДУ, индекс цен и сделки, доходность инвестиции | `1.1`–`1.5` |
-| `ofz-market` | [ROADMAP_OFZ_MARKET.md](ROADMAP_OFZ_MARKET.md) | публичные данные и витрины рынка ОФЗ/ВДО; без стратегии, позиций и лимитов | `1.1`–`1.14` |
+| `ofz-market` | [ROADMAP_OFZ_MARKET.md](ROADMAP_OFZ_MARKET.md) | публичные данные и витрины рынка ОФЗ/ВДО; без стратегии, позиций и лимитов | `1.1`–`1.15` |
 | `staging-ansible` | [rosstat-infra/docs/ROADMAP.md](https://github.com/kmlebedev/rosstat-infra/blob/main/docs/ROADMAP.md) | staging-деплой (Ansible) вынесен в `kmlebedev/rosstat-infra`; роадмап и трекер — в rosstat-infra, здесь остаются импортёры/данные; старые `make deploy-staging*` — заглушки | `0.x`–`8.x` (внешний трекер); регистрация — [#648](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/648) |
 | `rosstat` | [ROADMAP_ROSSTAT.md](ROADMAP_ROSSTAT.md) | публичная статистика для широкой аудитории: демография, рынок труда, нацсчета и классификаторы Росстата; бюджет и госдолг как публичные данные Минфина; налоговая отчётность ФНС | `0`, `1.1`–`1.13` |
 
