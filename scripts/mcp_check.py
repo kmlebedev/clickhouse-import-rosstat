@@ -2250,6 +2250,39 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_bond_proj_denied
                                  else raw_bond_proj[:200])
 
+            # Траектория индексов флоатеров (пункт ofz-market/1.15): витрина читается,
+            # есть фактические и прогнозные дни; каталог 2 метрики; сырая bond_index_path закрыта.
+            index_path = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, countIf(source = 'actual') AS actual, "
+                "countIf(source != 'actual') AS projected, max(date) AS last FROM v_bond_index_path"}))
+            index_path_rows = result_rows(index_path)
+            index_path_n = index_path_rows[0].get("n") if index_path_rows else None
+            index_path_projected = index_path_rows[0].get("projected") if index_path_rows else None
+            if index_path_rows is None:
+                index_path_detail = (f"витрина не читается: {index_path[:200]} — прогнать "
+                                     "make import STAT=bond_coupon_projection")
+            else:
+                index_path_detail = f"дней: {index_path_n}, прогнозных: {index_path_projected}"
+            failed += not expect("витрина v_bond_index_path: траектория индексов флоатеров",
+                                 bool(index_path_rows) and (index_path_n or 0) > 0
+                                 and (index_path_projected or 0) > 0,
+                                 index_path_detail)
+            index_path_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'bond_index_path'"}))
+            index_path_catalog_rows = result_rows(index_path_catalog)
+            index_path_catalog_n = index_path_catalog_rows[0].get("n") if index_path_catalog_rows else None
+            failed += not expect("каталог bond_index_path: 2 метрики",
+                                 index_path_catalog_n == 2,
+                                 f"рядов: {index_path_catalog_n}, want 2 — прогнать "
+                                 "make import STAT=bond_coupon_projection")
+            raw_index_path = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM bond_index_path"}))
+            raw_index_path_denied = ("ACCESS_DENIED" in raw_index_path
+                                     or "Not enough privileges" in raw_index_path)
+            failed += not expect("сырая bond_index_path закрыта", raw_index_path_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_index_path_denied
+                                 else raw_index_path[:200])
+
             # Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue
             # #378): витрина читается, содержит ОФЗ и корпоративный срез, каталог
             # описывает 11 метрик, сырая bond_liquidity_daily закрыта. traded/quoted

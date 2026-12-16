@@ -139,6 +139,9 @@ GRANT SELECT ON default.v_bond_calculator TO kimi_reader;
 -- прогноз будущих купонов по траектории ключевой ставки и v_cbr_mt_forecast;
 -- сырая bond_coupon_projection агенту не выдана.
 GRANT SELECT ON default.v_bond_coupon_projection TO kimi_reader;
+-- Траектория индексов флоатеров (пункт ofz-market/1.15): фьючерсы KEYRATE → прогноз ЦБ,
+-- подогнанный под средние за год; сырая bond_index_path агенту не выдана.
+GRANT SELECT ON default.v_bond_index_path TO kimi_reader;
 -- Рейтинги ACRA и вселенная ВДО (пункт ofz-market/1.2 phase 1, issue #377):
 -- минимальный набор полей с атрибуцией; сырая acra_ratings агенту не выдана.
 GRANT SELECT ON default.v_acra_ratings TO kimi_reader;
