@@ -386,7 +386,7 @@ var vdoIssuerView = util.View{
 	Tables: []string{bondScreenView.Name},
 	Select: `SELECT as_of AS as_of, secid, isin, issuer, sector, board, cf_list_level AS list_level,
        rating, rating_agency, rating_date, rating_action, rating_status, rating_reason,
-       vdo_candidate, vdo_rule, maturity_date, put_date, next_coupon_date, next_coupon_value,
+       vdo_candidate, vdo_rule, bond_category, maturity_date, put_date, next_coupon_date, next_coupon_value,
        face_value, currency, turnover, trade_count, days_since_last_trade, quote_age_sec,
        'not_collected' AS financials_status, 'not_collected' AS credit_event_status,
        'moex_bondization+transaq+acra' AS source, updated_at
@@ -412,6 +412,7 @@ WHERE board = 'TQCB' AND instrument_class = 'corporate_bond'
 		"rating_reason":         "ok/withdrawn/not_rated_by_acra",
 		"vdo_candidate":         "1 при LISTLEVEL=3 (proxy)",
 		"vdo_rule":              "Правило proxy",
+		"bond_category":         "Классификация по MOEX BONDTYPE/BONDSUBTYPE: Классическая/Линкер/Структурная/Конвертируемая/Бессрочная/Не классифицирована; proxy LISTLEVEL=3 включает структурные выпуски, поэтому фильтр по категории доступен и здесь",
 		"maturity_date":         "Дата погашения",
 		"put_date":              "Ближайшая put-оферта",
 		"next_coupon_date":      "Ближайший купон",

@@ -20,8 +20,8 @@ func TestBondCalculatorPanelsAndVariables(t *testing.T) {
 	if panels := panelsOf(d); len(panels) != 7 {
 		t.Fatalf("panels = %d, want 7", len(panels))
 	}
-	if len(d.Templating.List) < 8 {
-		t.Fatalf("templating variables = %v", d.Templating)
+	if len(d.Templating.List) != 9 {
+		t.Fatalf("templating variables = %d, want 9: %v", len(d.Templating.List), d.Templating)
 	}
 	names := map[string]bool{}
 	for _, v := range d.Templating.List {
@@ -30,10 +30,32 @@ func TestBondCalculatorPanelsAndVariables(t *testing.T) {
 				names[key] = true
 			}
 		}
+		if v.Name == "category" {
+			if v.Current == nil || v.Current.Value.String == nil || *v.Current.Value.String != "Классическая" {
+				t.Fatalf("category default = %+v, want Классическая", v.Current)
+			}
+		}
 	}
 	for _, key := range []string{"budget", "horizon", "class", "currency", "credit", "duration", "structure", "category", "quality"} {
 		if !names[key] {
 			t.Fatalf("variable %q missing", key)
+		}
+	}
+}
+
+func TestBondCalculatorCategoryFilterOnScreenQueries(t *testing.T) {
+	for _, panel := range panelsOf(builtBondCalculator(t)) {
+		for _, target := range panel.Targets {
+			query, ok := chQuery(target)
+			if !ok {
+				t.Fatalf("panel %q: not ClickHouse query", panelTitle(panel))
+			}
+			if !strings.Contains(query.RawSql, "FROM v_bond_screen") && !strings.Contains(query.RawSql, "FROM v_bond_calculator") {
+				continue
+			}
+			if !strings.Contains(query.RawSql, "${category}") || !strings.Contains(query.RawSql, "bond_category") {
+				t.Fatalf("panel %q: bond query without category filter:\n%s", panelTitle(panel), query.RawSql)
+			}
 		}
 	}
 }

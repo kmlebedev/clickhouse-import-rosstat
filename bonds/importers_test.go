@@ -26,8 +26,7 @@ func TestMoexBondCashflowsDDL(t *testing.T) {
 		"amount_rub Nullable(Float64)",
 		"price Nullable(Float64)",
 		"issue_hash String",
-		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),",
-		"bond_type LowCardinality(String),\n    bond_subtype LowCardinality(String),",
+		"currency LowCardinality(String),\n    coupon_type LowCardinality(String),\n    bond_type LowCardinality(String),\n    bond_subtype LowCardinality(String),\n    face_value Float64,",
 		"ReplacingMergeTree(updated_at)",
 		"ORDER BY (secid, kind, cashflow_date, offer_type)",
 	} {

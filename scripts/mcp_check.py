@@ -2047,6 +2047,7 @@ async def check(params, server_log):
                 "countIf(kind = 'maturity') AS maturities, "
                 "countIf(kind IN ('amortization', 'maturity')) AS principal, "
                 "countIf(kind IN ('put', 'call', 'offer')) AS offers, "
+                "countIf(bond_type != '') AS typed, "
                 "min(date) AS first, max(date) AS last FROM v_bond_cashflow_calendar"}))
             bond_cashflows_rows = result_rows(bond_cashflows)
             bond_cashflows_n = bond_cashflows_rows[0].get("n") if bond_cashflows_rows else None
@@ -2055,6 +2056,7 @@ async def check(params, server_log):
             bond_cashflows_maturities = bond_cashflows_rows[0].get("maturities") if bond_cashflows_rows else None
             bond_cashflows_principal = bond_cashflows_rows[0].get("principal") if bond_cashflows_rows else None
             bond_cashflows_offers = bond_cashflows_rows[0].get("offers") if bond_cashflows_rows else None
+            bond_cashflows_typed = bond_cashflows_rows[0].get("typed") if bond_cashflows_rows else None
             bond_cashflows_first = bond_cashflows_rows[0].get("first") if bond_cashflows_rows else None
             bond_cashflows_last = bond_cashflows_rows[0].get("last") if bond_cashflows_rows else None
             if bond_cashflows_rows is None:
@@ -2064,15 +2066,18 @@ async def check(params, server_log):
                 bond_cashflows_detail = (f"строк: {bond_cashflows_n}, выпусков: {bond_cashflows_secids}, "
                                          f"купонов: {bond_cashflows_coupons}, погашений: {bond_cashflows_maturities}, "
                                          f"погашений/амортизации: {bond_cashflows_principal}, оферт: "
-                                         f"{bond_cashflows_offers}, {bond_cashflows_first} … {bond_cashflows_last}")
+                                         f"{bond_cashflows_offers}, с bond_type: {bond_cashflows_typed}, "
+                                         f"{bond_cashflows_first} … {bond_cashflows_last}")
                 if (bond_cashflows_n or 0) == 0 or (bond_cashflows_coupons or 0) == 0 \
-                        or (bond_cashflows_maturities or 0) == 0 or (bond_cashflows_offers or 0) == 0:
+                        or (bond_cashflows_maturities or 0) == 0 or (bond_cashflows_offers or 0) == 0 \
+                        or (bond_cashflows_typed or 0) == 0:
                     bond_cashflows_detail += " — прогнать make import STAT=moex_bond_cashflows"
             failed += not expect("витрина v_bond_cashflow_calendar: купоны, погашения и оферты",
                                  bool(bond_cashflows_rows) and (bond_cashflows_n or 0) > 0
                                  and (bond_cashflows_coupons or 0) > 0
                                  and (bond_cashflows_maturities or 0) > 0
-                                 and (bond_cashflows_offers or 0) > 0,
+                                 and (bond_cashflows_offers or 0) > 0
+                                 and (bond_cashflows_typed or 0) > 0,
                                  bond_cashflows_detail)
             bond_catalog = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_series_catalog WHERE source = 'moex_bond_cashflows'"}))
@@ -2171,17 +2176,24 @@ async def check(params, server_log):
             bond_screen = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n, countIf(is_screenable = 1) AS screenable, "
                 "uniqExact(credit_bucket) AS credit, countIf(calculation_status = 'ok') AS ok, "
-                "uniqExact(bond_category) AS categories "
+                "uniqExact(bond_category) AS categories, "
+                "countIf(bond_category = 'Классическая') AS classic, "
+                "countIf(bond_category = 'Структурная') AS structured "
                 "FROM v_bond_screen"}))
             bond_screen_rows = result_rows(bond_screen)
             bond_screen_n = bond_screen_rows[0].get("n") if bond_screen_rows else None
             bond_screen_ok = bond_screen_rows[0].get("ok") if bond_screen_rows else None
             bond_screen_categories = bond_screen_rows[0].get("categories") if bond_screen_rows else None
+            bond_screen_classic = bond_screen_rows[0].get("classic") if bond_screen_rows else None
+            bond_screen_structured = bond_screen_rows[0].get("structured") if bond_screen_rows else None
             failed += not expect("витрина v_bond_screen читается",
                                  bool(bond_screen_rows) and (bond_screen_n or 0) > 0
-                                 and (bond_screen_categories or 0) > 0,
+                                 and (bond_screen_categories or 0) > 0
+                                 and (bond_screen_classic or 0) > 0
+                                 and (bond_screen_structured or 0) > 0,
                                  f"строк: {bond_screen_n}, ok: {bond_screen_ok}, "
-                                 f"категорий: {bond_screen_categories} — прогнать "
+                                 f"категорий: {bond_screen_categories}, классических: {bond_screen_classic}, "
+                                 f"структурных: {bond_screen_structured} — прогнать "
                                  "bond_yield и bond_screen_views" if bond_screen_rows else bond_screen[:200])
             bond_top_new = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_bond_top"}))

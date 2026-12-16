@@ -283,7 +283,7 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(7).
 			Title("Покрытие и качество данных").
-			Description("Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
+			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.").
 			Span(spanHalf).
 			Height(10).
 			WithTarget(tableQuery("A", bcDataQualitySQL)))

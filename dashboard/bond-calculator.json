@@ -342,7 +342,7 @@
           }
         ],
         "title": "Покрытие и качество данных",
-        "description": "Почему выпуск не попал в TOP: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.",
+        "description": "Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",

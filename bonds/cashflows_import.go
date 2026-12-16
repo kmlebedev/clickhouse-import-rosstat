@@ -50,7 +50,7 @@ ORDER BY (secid, kind, cashflow_date, offer_type)`
 // moexBondCashflowsMigrateCouponType догоняет таблицу, созданную до
 // ofz-market/1.11: ADD COLUMN IF NOT EXISTS идемпотентен, AFTER currency держит
 // порядок колонок как в DDL — от него зависит порядок Append. Старые строки
-// получают ” и перезаписываются при следующем запросе графика (версия парсера 5).
+// получают ” и перезаписываются при следующем запросе графика (версия парсера 6).
 const moexBondCashflowsMigrateCouponType = `ALTER TABLE %s ADD COLUMN IF NOT EXISTS coupon_type LowCardinality(String) DEFAULT '' AFTER currency`
 
 // moexBondCashflowsMigrateListLevel догоняет таблицу, созданную до

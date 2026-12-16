@@ -71,6 +71,33 @@ func TestParseBoardSecurities(t *testing.T) {
 	}
 }
 
+func TestParseBoardSecuritiesKeepsStructuralAndEmptyBondType(t *testing.T) {
+	block := issBlock{
+		Columns: []string{"SECID", "SHORTNAME", "MATDATE", "STATUS", "FACEUNIT", "SECTYPE", "FACEVALUE", "BONDTYPE", "BONDSUBTYPE"},
+		Data: [][]any{
+			{"RU000A10EYK9", "СбКИБ1P621", "2027-03-09", "A", "SUR", "6", 1000.0, "Структурная облигация", "До погашения"},
+			{"RU000EMPTY01", "Без типа", "2027-03-09", "A", "SUR", "6", 1000.0, nil, ""},
+		},
+	}
+	got, err := parseBoardSecurities(block, boardTQCB, date(2026, time.December, 16))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("securities = %d, want 2: %+v", len(got), got)
+	}
+	byID := map[string]boardSecurity{}
+	for _, sec := range got {
+		byID[sec.SecID] = sec
+	}
+	if sec := byID["RU000A10EYK9"]; sec.BondType != "Структурная облигация" || sec.BondSubtype != "До погашения" {
+		t.Fatalf("structural bond type/subtype = %q/%q", sec.BondType, sec.BondSubtype)
+	}
+	if sec := byID["RU000EMPTY01"]; sec.BondType != "" || sec.BondSubtype != "" {
+		t.Fatalf("empty bond type/subtype = %q/%q, want empty", sec.BondType, sec.BondSubtype)
+	}
+}
+
 func TestParseBoardSecuritiesRejectsMissingColumns(t *testing.T) {
 	_, err := parseBoardSecurities(issBlock{Columns: []string{"SECID"}}, boardTQCB, date(2026, time.December, 6))
 	if err == nil {

@@ -41,6 +41,15 @@ func TestBondScreenViewsContract(t *testing.T) {
 			t.Fatalf("v_bond_screen bond_category mapping missing %q:\n%s", want, bondScreenView.Select)
 		}
 	}
+	idxStruct := strings.Index(bondScreenView.Select, "bond_type = 'Структурная облигация', 'Структурная'")
+	idxConvert := strings.Index(bondScreenView.Select, "bond_type = 'Конвертируемая облигация', 'Конвертируемая'")
+	idxPerpetual := strings.Index(bondScreenView.Select, "bond_subtype = 'Бессрочные', 'Бессрочная'")
+	idxLinker := strings.Index(bondScreenView.Select, "bond_type = 'Линкер/облигация с индексируемым номиналом', 'Линкер'")
+	idxClassic := strings.Index(bondScreenView.Select, "bond_type IN (")
+	if idxStruct < 0 || idxStruct >= idxConvert || idxConvert >= idxPerpetual || idxPerpetual >= idxLinker || idxLinker >= idxClassic {
+		t.Fatalf("v_bond_screen mapping order changed: struct=%d convert=%d perpetual=%d linker=%d classic=%d",
+			idxStruct, idxConvert, idxPerpetual, idxLinker, idxClassic)
+	}
 	if len(bondTopView.Tables) != 1 || bondTopView.Tables[0] != bondScreenView.Name {
 		t.Fatalf("v_bond_top tables = %v", bondTopView.Tables)
 	}
