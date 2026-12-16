@@ -129,6 +129,20 @@ func stepLevelOn(steps []keyRateStep, currentKey float64, day time.Time) (float6
 	return steps[idx].Level, steps[idx], true
 }
 
+// forecastHorizon — последний год прогноза ЦБ и середина его диапазона.
+func forecastHorizon(forecast *keyRateForecast) (int, float64, bool) {
+	if forecast == nil || len(forecast.Years) == 0 {
+		return 0, 0, false
+	}
+	last := 0
+	for y := range forecast.Years {
+		if y > last {
+			last = y
+		}
+	}
+	return last, forecast.Years[last], true
+}
+
 func daysInYear(year int) int {
 	return daysBetween(time.Date(year, time.January, 1, 0, 0, 0, 0, time.UTC),
 		time.Date(year+1, time.January, 1, 0, 0, 0, 0, time.UTC))
@@ -207,6 +221,11 @@ func keyRateSteps(calcDate time.Time, currentKey float64, meetings []keyRateMeet
 			mid, hasMid = forecast.Years[year]
 		}
 		if !dateOnly(m.Date).After(lastCovered) || year <= calc.Year() || !hasMid {
+			// После последнего года прогноза — константа на уровне его середины: равные шаги внутри
+			// года перелетают цель, и последний подогнанный уровень смещён от долгосрочного прогноза.
+			if lastYear, lastMid, ok := forecastHorizon(forecast); ok && year > lastYear && !dateOnly(m.Date).Before(lastCovered) {
+				level = lastMid
+			}
 			steps = append(steps, keyRateStep{Effective: eff, Level: level, Source: holdSource(m)})
 			i++
 			continue

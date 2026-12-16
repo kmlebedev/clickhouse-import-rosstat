@@ -150,14 +150,15 @@ func TestKeyRateStepsFuturesThenForecastFit(t *testing.T) {
 	if avg := stepsYearAverage(steps, 16, 2028); !almostEqual(avg, 10.0, 0.01) {
 		t.Fatalf("2028 average = %.4f, want 10.0", avg)
 	}
-	last2028, _, _ := stepLevelOn(steps, 16, date(2028, time.December, 31))
 	for _, st := range steps {
 		if st.Conflict {
 			t.Fatalf("unexpected conflict step %+v", st)
 		}
+		// После горизонта прогноза — константа на уровне середины последнего года (10.0), а не
+		// последнего подогнанного уровня: равные шаги внутри года перелетают цель.
 		if st.Effective.Year() >= 2029 {
-			if !almostEqual(st.Level, last2028, 1e-12) || st.Source != indexPathSourceSynthetic {
-				t.Fatalf("step %+v after forecast horizon, want hold level %.4f marked synthetic_meeting", st, last2028)
+			if !almostEqual(st.Level, 10.0, 1e-12) || st.Source != indexPathSourceSynthetic {
+				t.Fatalf("step %+v after forecast horizon, want hold at last midpoint 10.0 marked synthetic_meeting", st)
 			}
 		}
 	}
