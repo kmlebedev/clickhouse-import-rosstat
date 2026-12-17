@@ -2283,6 +2283,31 @@ async def check(params, server_log):
                                  "отказ ClickHouse 497 (ожидаемо)" if raw_index_path_denied
                                  else raw_index_path[:200])
 
+            # Макрорежим длинного конца ОФЗ (пункт ofz-market/1.16): витрина читается, премия за
+            # срок есть с 2024-02, каталог описывает 3 ряда, сырая ofz_term_premium закрыта.
+            regime = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n, countIf(term_premium_10y IS NOT NULL) AS premium, "
+                "min(month) AS first FROM v_ofz_macro_regime"}))
+            regime_rows = result_rows(regime)
+            regime_n = regime_rows[0].get("n") if regime_rows else None
+            regime_premium = regime_rows[0].get("premium") if regime_rows else None
+            failed += not expect("витрина v_ofz_macro_regime: месяцы с 2013-09 и премия за срок",
+                                 bool(regime_rows) and (regime_n or 0) > 100 and (regime_premium or 0) > 0,
+                                 f"месяцев: {regime_n}, с премией: {regime_premium}" if regime_rows
+                                 else f"витрина не читается: {regime[:200]} — прогнать "
+                                      "make import STAT=ofz_term_premium")
+            regime_catalog = text(await session.call_tool("run_query", {"query":
+                "SELECT count() AS n FROM v_series_catalog WHERE source = 'ofz_term_premium'"}))
+            regime_catalog_rows = result_rows(regime_catalog)
+            regime_catalog_n = regime_catalog_rows[0].get("n") if regime_catalog_rows else None
+            failed += not expect("каталог ofz_term_premium: 3 ряда", regime_catalog_n == 3,
+                                 f"рядов: {regime_catalog_n}, want 3 — прогнать make import STAT=ofz_term_premium")
+            raw_regime = text(await session.call_tool("run_query", {"query":
+                "SELECT count() FROM ofz_term_premium"}))
+            raw_regime_denied = ("ACCESS_DENIED" in raw_regime or "Not enough privileges" in raw_regime)
+            failed += not expect("сырая ofz_term_premium закрыта", raw_regime_denied,
+                                 "отказ ClickHouse 497 (ожидаемо)" if raw_regime_denied else raw_regime[:200])
+
             # Ликвидность и исполнение облигаций (пункт ofz-market/1.3, issue
             # #378): витрина читается, содержит ОФЗ и корпоративный срез, каталог
             # описывает 11 метрик, сырая bond_liquidity_daily закрыта. traded/quoted

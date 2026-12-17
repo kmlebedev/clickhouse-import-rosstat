@@ -53,8 +53,8 @@ func TestBondCouponProjectionRegisteredOnce(t *testing.T) {
 	if found != 1 {
 		t.Fatalf("bond_coupon_projection registered %d times, want 1", found)
 	}
-	if len(bondImporters) != 4 {
-		t.Fatalf("package registry = %d importers, want 4", len(bondImporters))
+	if len(bondImporters) != 5 {
+		t.Fatalf("package registry = %d importers, want 5", len(bondImporters))
 	}
 }
 
