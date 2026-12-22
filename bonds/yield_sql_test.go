@@ -30,7 +30,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 		"offer_price_assumed", "risk_flags",
 		"FROM transaq_candles FINAL", "period = 5", "date < toDate('2026-12-14')",
 		"date >= toDate('2026-12-14') - INTERVAL 120 DAY",
-		"sumIf(toFloat64(volume)", "INTERVAL 7 DAY", "week_price_qty", "avg_daily_turnover_7d",
+		"sumIf(toFloat64(close) * toFloat64(volume)", "INTERVAL 7 DAY", "week_price_qty", "avg_daily_turnover_7d",
 		"FROM bond_coupon_projection FINAL", "projected_amount", "projected_amount > 0", "coalesce(c.amount, 0) <= 0", "floating_coupon_projected", "estimated_coupon_dates",
 	} {
 		if !strings.Contains(q, want) {

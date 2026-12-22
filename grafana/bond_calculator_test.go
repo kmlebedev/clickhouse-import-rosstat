@@ -123,6 +123,8 @@ func TestBondCalculatorSQLContract(t *testing.T) {
 		"FROM v_bond_calculator", "${budget}", "currency AS \"Валюта\"", "cost_total_per_lot",
 		"Лот с НКД, валюта выпуска", "currency = 'RUB'", "coupon_entitlement_status",
 		"avg_daily_turnover_7d", "Порог 10% бюджета, ₽", "* 0.10",
+		"currency != 'RUB' AND currency != ''",
+		"if(currency = 'RUB', round(toFloat64OrZero('${budget}') * 0.10, 2)",
 		"cost_total_per_lot <= toFloat64OrZero('${budget}')",
 		"coalesce(avg_daily_turnover_7d, 0) >= toFloat64OrZero('${budget}') * 0.10",
 		"${yield_metric} IS NOT NULL", "ORDER BY ${yield_metric} DESC NULLS LAST",

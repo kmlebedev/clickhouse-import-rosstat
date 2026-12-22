@@ -74,7 +74,7 @@ func bondCandlesCTE(has bool) string {
 		return `candles AS (
     SELECT '' AS sec_code, toFloat64(0) AS last_close,
            toDateTime(0, 'Europe/Moscow') AS last_time, toUInt8(0) AS present,
-           toFloat64(0) AS week_volume_lots, toFloat64(0) AS week_price_qty
+           toFloat64(0) AS week_price_qty
     WHERE 0
 )`
 	}
@@ -85,7 +85,6 @@ func bondCandlesCTE(has bool) string {
 	return `candles AS (
     SELECT sec_code, argMax(close, date) AS last_close, max(date) AS last_time,
            toUInt8(1) AS present,
-           sumIf(toFloat64(volume), date >= toDate('{{CALC_DATE}}') - INTERVAL 7 DAY) AS week_volume_lots,
            sumIf(toFloat64(close) * toFloat64(volume),
                  date >= toDate('{{CALC_DATE}}') - INTERVAL 7 DAY) AS week_price_qty
     FROM transaq_candles FINAL

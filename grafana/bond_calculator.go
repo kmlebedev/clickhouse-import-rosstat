@@ -34,10 +34,12 @@ const bcCalculatorFilters = bcScreenFilters
 
 // bcBudgetLiquidityFilter — для RUB-выпусков: хотя бы один лот помещается в
 // свободные средства и среднедневной оборот по дневным свечам Transaq за 7
-// завершённых дней не меньше 10% бюджета. FX-выпуски от рублёвого бюджета не
-// зависят (как и лоты в бюджет в TOP-N).
-const bcBudgetLiquidityFilter = `AND (currency != 'RUB' OR (cost_total_per_lot <= toFloat64OrZero('${budget}')
-        AND coalesce(avg_daily_turnover_7d, 0) >= toFloat64OrZero('${budget}') * 0.10))`
+// завершённых дней не меньше 10% бюджета. FX-выпуски с известной валютой от
+// рублёвого бюджета не зависят (как и лоты в бюджет в TOP-N); строки с пустой
+// валютой отсекаются.
+const bcBudgetLiquidityFilter = `AND ((currency != 'RUB' AND currency != '')
+        OR (currency = 'RUB' AND cost_total_per_lot <= toFloat64OrZero('${budget}')
+            AND coalesce(avg_daily_turnover_7d, 0) >= toFloat64OrZero('${budget}') * 0.10))`
 
 const bcCoverageSQL = `SELECT
     any(as_of) AS "Дата снимка",
@@ -125,7 +127,7 @@ const bcTopSQL = `SELECT
     if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS "Лотов в бюджет (RUB)",
     if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS "Остаток бюджета, ₽",
     round(avg_daily_turnover_7d, 2) AS "Среднедневной оборот за 7 дней, валюта выпуска",
-    round(toFloat64OrZero('${budget}') * 0.10, 2) AS "Порог 10% бюджета, ₽",
+    if(currency = 'RUB', round(toFloat64OrZero('${budget}') * 0.10, 2), CAST(NULL AS Nullable(Float64))) AS "Порог 10% бюджета, ₽",
     round(buy_yield_to_put_or_maturity, 2) AS "Доходность к горизонту, %",
     round(buy_ytm, 2) AS "YTM, %",
     round(buy_ytp, 2) AS "YTP, %",
@@ -316,7 +318,8 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 			Id(3).
 			Title("Матрица риск × дюрация").
 			Description("Срезы credit_bucket × duration_bucket: число выпусков, доступные для TOP, медиана и максимум доходности, лучший спред к КБД ЦБ. " +
-				"Кредитный, структурный и исполнительный риски разведены; фильтры сверху сужают срез. Аналитика, не рекомендация.").
+				"Кредитный, структурный и исполнительный риски разведены; фильтры сверху сужают срез. " +
+				"Фильтр бюджета и ликвидности действует на панели TOP-N и «Доходность vs дюрация»; матрица считает весь screenable-срез. Аналитика, не рекомендация.").
 			Span(spanHalf).
 			Height(10).
 			WithTarget(tableQuery("A", bcMatrixSQL))).
@@ -349,7 +352,8 @@ func NewBondCalculator() *dashboard.DashboardBuilder {
 		WithPanel(bcTableDefaults(table.NewPanelBuilder()).
 			Id(7).
 			Title("Покрытие и качество данных").
-			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём; у флоатеров с расчётным купоном unknown_coupon заменяется на ok с флагом floating_coupon_projected.").
+			Description("Почему выпуск не попал в TOP в выбранных фильтрах, включая категорию выпуска: статус расчёта, ликвидность, статус рейтинга. no_price/unknown_coupon не подменяются нулём; у флоатеров с расчётным купоном unknown_coupon заменяется на ok с флагом floating_coupon_projected. " +
+				"Панель показывает покрытие до фильтра бюджета и 10%-порога ликвидности.").
 			Span(spanHalf).
 			Height(10).
 			WithTarget(tableQuery("A", bcDataQualitySQL)))

@@ -2179,7 +2179,10 @@ async def check(params, server_log):
                 "uniqExact(bond_category) AS categories, "
                 "countIf(bond_category = 'Классическая') AS classic, "
                 "countIf(bond_category = 'Структурная') AS structured, "
-                "countIf(avg_daily_turnover_7d IS NOT NULL) AS volume_7d "
+                "countIf(avg_daily_turnover_7d IS NOT NULL) AS volume_7d, "
+                "countIf(avg_daily_turnover_7d > 0) AS volume_pos, "
+                "if(countIf(price_time IS NOT NULL) = 0, -1, "
+                "dateDiff('day', max(price_time), now('Europe/Moscow'))) AS price_age_days "
                 "FROM v_bond_screen"}))
             bond_screen_rows = result_rows(bond_screen)
             bond_screen_n = bond_screen_rows[0].get("n") if bond_screen_rows else None
@@ -2188,6 +2191,8 @@ async def check(params, server_log):
             bond_screen_classic = bond_screen_rows[0].get("classic") if bond_screen_rows else None
             bond_screen_structured = bond_screen_rows[0].get("structured") if bond_screen_rows else None
             bond_screen_volume = bond_screen_rows[0].get("volume_7d") if bond_screen_rows else None
+            bond_screen_volume_pos = bond_screen_rows[0].get("volume_pos") if bond_screen_rows else None
+            bond_screen_price_age = bond_screen_rows[0].get("price_age_days") if bond_screen_rows else None
             failed += not expect("витрина v_bond_screen читается",
                                  bool(bond_screen_rows) and (bond_screen_n or 0) > 0
                                  and (bond_screen_categories or 0) > 0
@@ -2197,6 +2202,14 @@ async def check(params, server_log):
                                  f"категорий: {bond_screen_categories}, классических: {bond_screen_classic}, "
                                  f"структурных: {bond_screen_structured}, с оборотом по свечам: {bond_screen_volume} — прогнать "
                                  "bond_yield и bond_screen_views" if bond_screen_rows else bond_screen[:200])
+            fresh_volume_ok = (bond_screen_price_age is not None and
+                               (bond_screen_price_age < 0 or bond_screen_price_age > 7 or
+                                (bond_screen_volume_pos or 0) > 0))
+            failed += not expect("витрина v_bond_screen: оборот по свечам заполнен при свежих свечах",
+                                 bool(bond_screen_rows) and fresh_volume_ok,
+                                 f"возраст цены, дней: {bond_screen_price_age}, положительных оборотов: "
+                                 f"{bond_screen_volume_pos} — при свежих свечах проверить bond_yield (formula/period); "
+                                 "локально без свежих свечей 0 — ожидаемо")
             bond_top_new = text(await session.call_tool("run_query", {"query":
                 "SELECT count() AS n FROM v_bond_top"}))
             bond_top_new_rows = result_rows(bond_top_new)
