@@ -456,7 +456,7 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 | Приоритет | P1 |
 | Зависит от | `ofz-market/1.12` (PR #643, merged), `ofz-market/1.13` (PR #653, merged) |
 | Issue | [#664](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/664) |
-| Статус | ⏳ в работе |
+| Статус | 🔶 In Review — PR [#665](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/665) |
 | Роль | `role:go` |
 | Спека / план | [spec](superpowers/specs/2026-12-22-bond-calculator-liquidity-filter-design.md), [plan](superpowers/plans/2026-12-22-bond-calculator-liquidity-filter.md) |
 
@@ -560,6 +560,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
 | `ofz-market/1.14` | ✅ PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) merged 2026-12-16 |
 | `ofz-market/1.15` | ✅ PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) merged 2026-12-16 |
-| `ofz-market/1.17` | ⏳ в работе — issue [#664](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/664): ликвидность под бюджет в `bond-calculator` |
+| `ofz-market/1.17` | 🔶 In Review — PR [#665](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/665), issue [#664](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/664): ликвидность под бюджет в `bond-calculator` |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.
