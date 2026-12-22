@@ -36,7 +36,7 @@ func bondSeriesMeta() []util.SeriesMeta {
 }
 
 const bondYieldOrigin = "bonds/bond_yield: v_bond_cashflow_calendar (MOEX ISS bondization) + " +
-	"transaq_securities / transaq_candles (дневная история period=5)"
+	"transaq_securities / transaq_candles (дневная история period=5, close и volume)"
 
 func bondYieldSeriesEntry(series, title, unit, description string) util.SeriesMeta {
 	return util.SeriesMeta{
@@ -100,6 +100,10 @@ func bondYieldSeriesMeta() []util.SeriesMeta {
 			"min(buy_ytm, buy_ytc) на дневной цене."),
 		bondYieldSeriesEntry("buy_yield_to_put_or_maturity", "Выбранная доходность на цене покупки", "% годовых",
 			"buy_ytp при наличии put, иначе buy_ytm; именно этот ряд сортирует v_bond_top."),
+		bondYieldSeriesEntry("avg_daily_turnover_7d", "Среднедневной оборот облигации по дневным свечам за 7 дней", "валюта выпуска",
+			"Оценка оборота по дневным свечам Transaq (period=5): Σ(close × volume × face_value / 100 × lot_size) / 7 "+
+				"за 7 завершённых календарных дней до даты расчёта; volume — лоты, стороны сделки в свечах нет. "+
+				"Дни без свечи = 0; NULL — нет свечей, номинала или лота. Для FX-бумаг — в валюте выпуска."),
 	}
 }
 

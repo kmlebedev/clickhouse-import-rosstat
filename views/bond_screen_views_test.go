@@ -14,7 +14,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 	for _, want := range []string{
 		"v_bond_yield", "v_bond_liquidity", "v_bond_cashflow_calendar", "v_acra_ratings",
 		"credit_bucket", "duration_bucket", "term_bucket", "structure_bucket",
-		"bond_type", "bond_subtype", "bond_category",
+		"bond_type", "bond_subtype", "bond_category", "avg_daily_turnover_7d",
 		"quality_bucket", "is_screenable", "is_clean_structure", "spread_to_curve_pp",
 	} {
 		if !strings.Contains(bondScreenView.Select, want) {
@@ -24,6 +24,11 @@ func TestBondScreenViewsContract(t *testing.T) {
 	for name, comment := range bondScreenView.Columns {
 		if strings.TrimSpace(comment) == "" {
 			t.Fatalf("v_bond_screen column %q has no comment", name)
+		}
+	}
+	for _, col := range []string{"avg_daily_turnover_7d"} {
+		if strings.TrimSpace(bondScreenView.Columns[col]) == "" {
+			t.Fatalf("v_bond_screen column %q has no comment", col)
 		}
 	}
 	for _, want := range []string{
@@ -69,6 +74,7 @@ func TestBondScreenViewsContract(t *testing.T) {
 		"coupon_due_1d_per_lot", "coupon_due_7d_per_lot", "coupon_due_30d_per_lot",
 		"principal_due_1d_per_lot", "record_date_not_collected",
 		"bond_type", "bond_subtype", "bond_category",
+		"current_yield", "avg_daily_turnover_7d",
 	} {
 		if !strings.Contains(bondCalculatorView.Select, want) {
 			t.Fatalf("v_bond_calculator missing %q:\n%s", want, bondCalculatorView.Select)

@@ -101,6 +101,7 @@ base AS (
            y.principal_due_30d AS principal_due_30d,
            y.fits_horizon_1d AS fits_horizon_1d, y.fits_horizon_7d AS fits_horizon_7d,
            y.fits_horizon_30d AS fits_horizon_30d, y.updated_at AS updated_at,
+           y.avg_daily_turnover_7d AS avg_daily_turnover_7d,
            if(y.instrument_type = '', if(y.board = 'TQOB', 'ofz_bond', 'corporate_bond'), y.instrument_type) AS instrument_class,
            if(cf.list_level = '', '', cf.list_level) AS cf_list_level,
            if(cf.bond_type = '', '', cf.bond_type) AS bond_type,
@@ -270,6 +271,7 @@ FROM b4`,
 		"ytc":                          "YTC на clean_price, % годовых",
 		"ytw":                          "min(YTM,YTC), % годовых",
 		"yield_to_put_or_maturity":     "YTP, иначе YTM, % годовых",
+		"avg_daily_turnover_7d":        "Оценка среднедневного оборота по дневным свечам Transaq за 7 завершённых календарных дней до даты снимка: Σ(close × volume × face_value/100 × lot_size) / 7, в валюте выпуска; volume — лоты, стороны сделки в свечах нет; дни без свечи = 0; NULL — нет свечей, номинала или лота",
 		"duration":                     "Дюрация Маколея, лет",
 		"modified_duration":            "Модифицированная дюрация, лет",
 		"buy_ytm":                      "YTM на buy_price, % годовых",
@@ -339,6 +341,7 @@ var bondCalculatorView = util.View{
        buy_price, buy_price_source, buy_yield_to_put_or_maturity, buy_ytm, buy_ytp, buy_ytw,
        buy_duration, buy_modified_duration, duration_basis,
        ytm, ytp, ytw, duration, modified_duration, accrued_interest, clean_price, bid, ask, spread_bp,
+       current_yield, avg_daily_turnover_7d,
        turnover, trade_count, days_since_last_trade, quote_age_sec,
        next_coupon_date, days_to_next_coupon, next_coupon_value,
        coupon_due_1d, coupon_due_7d, coupon_due_30d, principal_due_1d, principal_due_7d, principal_due_30d,
@@ -360,7 +363,9 @@ var bondCalculatorView = util.View{
        'record_date_not_collected' AS coupon_entitlement_status
 FROM v_bond_screen`,
 	Comment: "Юнит-экономика всех выпусков на лот и горизонты 1/7/30 дней: стоимость чистки и НКД " +
-		"в валюте выпуска, известные купонные/principal события. Купоны в окне — календарные события, " +
+		"в валюте выпуска, известные купонные/principal события, текущая купонная доходность " +
+		"и оценка среднедневного оборота по дневным свечам за 7 дней (avg_daily_turnover_7d). " +
+		"Купоны в окне — календарные события, " +
 		"не гарантированный доход: дата фиксации не собрана (coupon_entitlement_status). Бюджет " +
 		"применяется в запросе панели: для RUB lots = floor(budget / cost_total_per_lot); для FX " +
 		"стоимость лота в валюте выпуска, рубли не пересчитываются и курс не прогнозируется.",
@@ -375,6 +380,8 @@ FROM v_bond_screen`,
 		"principal_due_7d_per_lot":  "Погашение/амортизация на лот в окне 7 дней",
 		"principal_due_30d_per_lot": "Погашение/амортизация на лот в окне 30 дней",
 		"coupon_entitlement_status": "record_date_not_collected — дата фиксации купона в источниках отсутствует; купон в окне не гарантирован",
+		"current_yield":             "Текущая купонная доходность, % годовых: аннуализированный текущий купон / чистая цена; не учитывает реинвестирование купонов",
+		"avg_daily_turnover_7d":     "Оценка среднедневного оборота по дневным свечам Transaq за 7 завершённых календарных дней: Σ(close × volume × face_value/100 × lot_size) / 7, в валюте выпуска; стороны сделки в свечах нет",
 		"bond_type":                 "BONDTYPE снимка доски MOEX (вид облигации); пусто — MOEX не указал",
 		"bond_subtype":              "BONDSUBTYPE снимка доски MOEX: До погашения/До оферты (put)/До оферты (call)/Бессрочные; пусто — MOEX не указал",
 		"bond_category":             "Классификация по MOEX BONDTYPE/BONDSUBTYPE: Классическая/Линкер/Структурная/Конвертируемая/Бессрочная/Не классифицирована; не оценка кредитного риска и не рекомендация",

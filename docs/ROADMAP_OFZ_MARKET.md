@@ -449,6 +449,36 @@ Research — [2026-10-30-transaq-net-flows-source.md](research/2026-10-30-transa
 
 ---
 
+### `ofz-market/1.17` — Ликвидность под бюджет и выбор доходности в `bond-calculator`
+
+| Поле | Значение |
+|---|---|
+| Приоритет | P1 |
+| Зависит от | `ofz-market/1.12` (PR #643, merged), `ofz-market/1.13` (PR #653, merged) |
+| Issue | [#664](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/664) |
+| Статус | 🔶 In Review — PR [#665](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/665) |
+| Роль | `role:go` |
+| Спека / план | [spec](superpowers/specs/2026-12-22-bond-calculator-liquidity-filter-design.md), [plan](superpowers/plans/2026-12-22-bond-calculator-liquidity-filter.md) |
+
+**Цель.** В дашборде `bond-calculator` фильтровать панель TOP-N и график «Доходность
+vs дюрация» по ликвидности от свободных средств: среднедневной оборот по уже собираемым
+дневным свечам Transaq за 7 завершённых дней ≥ 10% `$budget` (плюс хотя бы один лот в
+бюджет для RUB). Добавить переменные «сколько бумаг в TOP-N» и «сортировка по
+доходности» (к горизонту, YTM с реинвестированием купонов, YTP, YTW, текущая купонная
+доходность).
+
+**Критерий приёмки.** `avg_daily_turnover_7d` в `bond_yield_daily` (SQL по свечам,
+DDL/миграция, каталог 18 рядов) → `v_bond_yield`/`v_bond_screen`/`v_bond_calculator`;
+`current_yield` в `v_bond_calculator`; переменные `top_n`/`yield_metric`; фильтр
+бюджета и ликвидности в TOP-N и scatter; `make all`, `make docs-check`,
+`make grafana-build`, `make grafana-validate`, `make mcp-check`; живая сверка с
+`transaq_candles` на staging; нет рекомендаций.
+
+**Не делать.** Не добавлять сбор по `transaq_trades`; не выделять сторону buy/sell из
+свечей; не менять расчёт доходности/дюрации; не смешивать FX с рублёвым бюджетом.
+
+---
+
 ## 5. Данные и витрины
 
 | Объект | Тип | Назначение |
@@ -530,5 +560,6 @@ transaq_quotes/trades ───────────────┼→ 1.3
 | `ofz-market/1.13` | 🔶 In Review — PR [#653](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/653) |
 | `ofz-market/1.14` | ✅ PR [#655](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/655) merged 2026-12-16 |
 | `ofz-market/1.15` | ✅ PR [#656](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/656) merged 2026-12-16 |
+| `ofz-market/1.17` | 🔶 In Review — PR [#665](https://github.com/kmlebedev/clickhouse-import-rosstat/pull/665), issue [#664](https://github.com/kmlebedev/clickhouse-import-rosstat/issues/664): ликвидность под бюджет в `bond-calculator` |
 
 Статус обновляется тем же PR, что и реализация. `✅` до мержа — `In Review`, не `Done`.

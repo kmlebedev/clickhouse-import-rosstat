@@ -187,6 +187,7 @@ func TestBondYieldDDL(t *testing.T) {
 		"yield_to_put_or_maturity Nullable(Float64)",
 		"duration Nullable(Float64)",
 		"spread_bp Nullable(Float64)",
+		"avg_daily_turnover_7d Nullable(Float64)",
 		"risk_flags String",
 		"calculation_status LowCardinality(String)",
 		"ReplacingMergeTree(updated_at)",
@@ -227,6 +228,9 @@ func TestBondYieldViews(t *testing.T) {
 	if !strings.Contains(vBondYield.Select, "max(date) AS date") {
 		t.Fatalf("base view does not pick the latest date per secid:\n%s", vBondYield.Select)
 	}
+	if !strings.Contains(vBondYield.Select, "avg_daily_turnover_7d") {
+		t.Fatalf("base view does not expose avg_daily_turnover_7d:\n%s", vBondYield.Select)
+	}
 
 	if !strings.Contains(vCorporateFxBondYield.Select, "FROM v_bond_yield") {
 		t.Fatalf("fx view does not read v_bond_yield:\n%s", vCorporateFxBondYield.Select)
@@ -264,8 +268,8 @@ func TestBondYieldViews(t *testing.T) {
 
 func TestBondYieldSeriesCatalog(t *testing.T) {
 	meta := bondYieldSeriesMeta()
-	if len(meta) != 17 {
-		t.Fatalf("series = %d, want 17", len(meta))
+	if len(meta) != 18 {
+		t.Fatalf("series = %d, want 18", len(meta))
 	}
 	seen := make(map[string]bool, len(meta))
 	for _, row := range meta {
@@ -278,7 +282,7 @@ func TestBondYieldSeriesCatalog(t *testing.T) {
 		seen[row.Series] = true
 	}
 	for _, series := range []string{"ytm", "ytp", "ytw", "yield_to_put_or_maturity", "clean_price", "accrued_interest",
-		"buy_ytm", "buy_ytp", "buy_ytw", "buy_yield_to_put_or_maturity"} {
+		"buy_ytm", "buy_ytp", "buy_ytw", "buy_yield_to_put_or_maturity", "avg_daily_turnover_7d"} {
 		if !seen[series] {
 			t.Fatalf("series %q missing", series)
 		}

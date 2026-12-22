@@ -30,6 +30,7 @@ func TestBondYieldCalcQueryContract(t *testing.T) {
 		"offer_price_assumed", "risk_flags",
 		"FROM transaq_candles FINAL", "period = 5", "date < toDate('2026-12-14')",
 		"date >= toDate('2026-12-14') - INTERVAL 120 DAY",
+		"sumIf(toFloat64(close) * toFloat64(volume)", "INTERVAL 7 DAY", "week_price_qty", "avg_daily_turnover_7d",
 		"FROM bond_coupon_projection FINAL", "projected_amount", "projected_amount > 0", "coalesce(c.amount, 0) <= 0", "floating_coupon_projected", "estimated_coupon_dates",
 	} {
 		if !strings.Contains(q, want) {
@@ -264,8 +265,9 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 			if err = candleBatch.Append(candleDate, c.SecID, uint16(5), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), float32(*c.CleanPrice), uint64(1)); err != nil {
 				t.Fatal(err)
 			}
-			// Старая и будущая свечи не должны попасть в argMax: проверяем и argMax, и date < calc_date.
-			oldDate := time.Date(2025, 12, 29, 0, 0, 0, 0, time.UTC)
+			// Старая (вне 7-дневного окна) и будущая свечи не должны попасть в argMax и объём:
+			// проверяем и argMax, и date < calc_date, и окно последних 7 завершённых дней.
+			oldDate := time.Date(2025, 11, 1, 0, 0, 0, 0, time.UTC)
 			if err = candleBatch.Append(oldDate, c.SecID, uint16(5), 1, 1, 1, 1, uint64(1)); err != nil {
 				t.Fatal(err)
 			}
@@ -344,6 +346,10 @@ func TestBondYieldSQLParityLive(t *testing.T) {
 		}
 		if row.CleanPrice == nil || !almostEqual(*row.CleanPrice, *c.CleanPrice, 1e-6) {
 			t.Fatalf("%s: SQL clean_price = %v, want %v", c.Name, row.CleanPrice, *c.CleanPrice)
+		}
+		wantTurnover7d := *c.CleanPrice * c.FaceValue / 100 * 10 / 7
+		if row.AvgDailyTurnover7d == nil || !almostEqual(*row.AvgDailyTurnover7d, wantTurnover7d, 1e-6) {
+			t.Fatalf("%s: SQL avg_daily_turnover_7d = %v, want %.9f", c.Name, row.AvgDailyTurnover7d, wantTurnover7d)
 		}
 		if row.Bid != nil || row.Ask != nil {
 			t.Fatalf("%s: SQL bid/ask must be NULL for daily prices, got %v/%v", c.Name, row.Bid, row.Ask)

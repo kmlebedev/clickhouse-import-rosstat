@@ -73,7 +73,8 @@ func bondCandlesCTE(has bool) string {
 	if !has {
 		return `candles AS (
     SELECT '' AS sec_code, toFloat64(0) AS last_close,
-           toDateTime(0, 'Europe/Moscow') AS last_time, toUInt8(0) AS present
+           toDateTime(0, 'Europe/Moscow') AS last_time, toUInt8(0) AS present,
+           toFloat64(0) AS week_price_qty
     WHERE 0
 )`
 	}
@@ -83,7 +84,9 @@ func bondCandlesCTE(has bool) string {
 	// единственный ценовой источник калькулятора: последний завершённый день.
 	return `candles AS (
     SELECT sec_code, argMax(close, date) AS last_close, max(date) AS last_time,
-           toUInt8(1) AS present
+           toUInt8(1) AS present,
+           sumIf(toFloat64(close) * toFloat64(volume),
+                 date >= toDate('{{CALC_DATE}}') - INTERVAL 7 DAY) AS week_price_qty
     FROM transaq_candles FINAL
     WHERE period = {{DAILY_PERIOD}} AND close > 0
       AND date < toDate('{{CALC_DATE}}')
@@ -134,7 +137,8 @@ m1a AS (
            sm.lot_size AS lot_size,
            if(sm.currency != '', if(sm.currency = 'RUR', 'RUB', sm.currency),
               if(cf.currency = 'SUR', 'RUB', if(cf.currency = 'RUR', 'RUB', cf.currency))) AS cur,
-           c.present AS c_present, c.last_close AS last_close, c.last_time AS c_last_time
+           c.present AS c_present, c.last_close AS last_close, c.last_time AS c_last_time,
+           c.week_price_qty AS week_price_qty
     FROM cf
     CROSS JOIN params p
     LEFT JOIN secmeta sm ON sm.secid = cf.secid AND sm.board = cf.board
@@ -148,6 +152,9 @@ m1b AS (
            if(c_present = 1 AND last_close > 0, 'transaq_candle', '') AS price_source,
            if(c_present = 1 AND last_close > 0, toNullable(last_close), CAST(NULL AS Nullable(Float64))) AS clean_price,
            if(c_present = 1 AND last_close > 0, toNullable(c_last_time), CAST(NULL AS Nullable(DateTime('Europe/Moscow')))) AS price_time,
+           if(c_present = 1 AND face_value > 0 AND lot_size > 0,
+              toNullable(week_price_qty * face_value / 100 * lot_size / 7),
+              CAST(NULL AS Nullable(Float64))) AS avg_daily_turnover_7d,
            CAST(NULL AS Nullable(Float64)) AS bid,
            CAST(NULL AS Nullable(Float64)) AS ask,
            toUInt32(0) AS trade_count,
@@ -527,6 +534,7 @@ SELECT
             OR (has_put = 1 AND put_date > settle_date AND put_date <= addDays(settle_date, 7))) AS fits_horizon_7d,
     toUInt8(arrayExists(x -> x.1 > settle_date AND x.1 <= addDays(settle_date, 30) AND x.2 IN ('amortization', 'maturity'), future_rows)
             OR (has_put = 1 AND put_date > settle_date AND put_date <= addDays(settle_date, 30))) AS fits_horizon_30d,
+    avg_daily_turnover_7d,
     now('Europe/Moscow') AS updated_at
 FROM final
 `
@@ -540,6 +548,7 @@ func scanBondYieldSQLRow(rows driver.Rows) (bondYieldRow, error) {
 	var buyPrice, buyYTM, buyYTP, buyYTC, buyYTW, buyChosen, buyDuration, buyModified *float64
 	var daysToNext *int32
 	var coupon1, coupon7, coupon30, principal1, principal7, principal30 *float64
+	var avgTurnover7d *float64
 	err := rows.Scan(
 		&row.Date,
 		&row.SecID, &row.Isin, &row.Board, &row.ShortName, &row.InstrumentType,
@@ -556,7 +565,7 @@ func scanBondYieldSQLRow(rows driver.Rows) (bondYieldRow, error) {
 		&nextCoupon, &daysToNext,
 		&coupon1, &coupon7, &coupon30, &principal1, &principal7, &principal30,
 		&row.FitsHorizon1d, &row.FitsHorizon7d, &row.FitsHorizon30d,
-		&row.UpdatedAt,
+		&avgTurnover7d, &row.UpdatedAt,
 	)
 	if err != nil {
 		return row, err
@@ -597,6 +606,7 @@ func scanBondYieldSQLRow(rows driver.Rows) (bondYieldRow, error) {
 	row.PrincipalDue1d = principal1
 	row.PrincipalDue7d = principal7
 	row.PrincipalDue30d = principal30
+	row.AvgDailyTurnover7d = avgTurnover7d
 	return row, nil
 }
 
