@@ -192,7 +192,7 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    buy_duration AS \"Дюрация Маколея, лет\",\n    buy_yield_to_put_or_maturity AS \"Доходность, %\",\n    credit_bucket AS \"Риск\",\n    secid AS \"Тикер\",\n    turnover AS \"Оборот\"\nFROM v_bond_screen\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_duration IS NOT NULL AND buy_yield_to_put_or_maturity IS NOT NULL\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
+            "rawSql": "SELECT\n    buy_duration AS \"Дюрация Маколея, лет\",\n    ${yield_metric} AS \"Доходность, %\",\n    credit_bucket AS \"Риск\",\n    secid AS \"Тикер\",\n    turnover AS \"Оборот\",\n    avg_daily_turnover_7d AS \"Среднедневной оборот за 7 дней, валюта выпуска\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_duration IS NOT NULL AND ${yield_metric} IS NOT NULL\n  AND (currency != 'RUB' OR (cost_total_per_lot \u003c= toFloat64OrZero('${budget}')\n        AND coalesce(avg_daily_turnover_7d, 0) \u003e= toFloat64OrZero('${budget}') * 0.10))\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
@@ -200,7 +200,7 @@
           }
         ],
         "title": "Доходность vs дюрация",
-        "description": "Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — доходность к put/погашению, цвет — кредитный срез. Только is_screenable и чистая структура; выбросы и неликвид не скрываются. У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (флаг floating_coupon_projected); не рекомендация.",
+        "description": "Точечный график: x — дюрация Маколея (buy_duration) на дневной цене Transaq, y — выбранная переменной «Сортировка по доходности» метрика, цвет — кредитный срез. Только is_screenable и чистая структура; для RUB применён фильтр бюджета: хотя бы один лот помещается в $budget и среднедневной оборот по дневным свечам Transaq за 7 завершённых дней не меньше 10% $budget (общий объём, стороны сделки в свечах нет; volume — лоты, дни без свечи = 0; для FX — в валюте выпуска). У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (флаг floating_coupon_projected); не рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -215,7 +215,7 @@
         "repeatDirection": "h",
         "options": {
           "editorMode": "code",
-          "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nfunction column(name) {\n  const f = s.fields.find(function (x) { return x.name === name; });\n  if (!f) { return null; }\n  return f.values \u0026\u0026 f.values.buffer ? f.values.buffer : f.values;\n}\nconst xs = column('Дюрация Маколея, лет');\nconst ys = column('Доходность, %');\nconst risks = column('Риск');\nconst tickers = column('Тикер');\nconst turnovers = column('Оборот');\nif (!xs || !ys || !risks || !tickers) { return {}; }\nconst groups = {};\nfor (let i = 0; i \u003c xs.length; i++) {\n  if (xs[i] === null || ys[i] === null) { continue; }\n  const risk = String(risks[i] || 'н/д');\n  if (!groups[risk]) { groups[risk] = []; }\n  groups[risk].push([Number(xs[i]), Number(ys[i]), String(tickers[i]), Number(turnovers[i] || 0)]);\n}\nconst series = Object.keys(groups).map(function (risk) {\n  return { name: risk, type: 'scatter', data: groups[risk], symbolSize: 9 };\n});\nreturn {\n  tooltip: { formatter: function (p) { return p.data[2] + ' · ' + p.data[0].toFixed(2) + ' лет · ' + p.data[1].toFixed(2) + '%'; } },\n  legend: { bottom: 0 },\n  xAxis: { type: 'value', name: 'Дюрация Маколея, лет' },\n  yAxis: { type: 'value', name: 'Доходность, %' },\n  series: series\n};",
+          "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nfunction column(name) {\n  const f = s.fields.find(function (x) { return x.name === name; });\n  if (!f) { return null; }\n  return f.values \u0026\u0026 f.values.buffer ? f.values.buffer : f.values;\n}\nconst xs = column('Дюрация Маколея, лет');\nconst ys = column('Доходность, %');\nconst risks = column('Риск');\nconst tickers = column('Тикер');\nconst turnovers = column('Оборот');\nconst volumes = column('Среднедневной оборот за 7 дней, валюта выпуска');\nif (!xs || !ys || !risks || !tickers) { return {}; }\nconst groups = {};\nfor (let i = 0; i \u003c xs.length; i++) {\n  if (xs[i] === null || ys[i] === null) { continue; }\n  const risk = String(risks[i] || 'н/д');\n  if (!groups[risk]) { groups[risk] = []; }\n  groups[risk].push([Number(xs[i]), Number(ys[i]), String(tickers[i]), Number(turnovers[i] || 0), Number(volumes ? (volumes[i] || 0) : 0)]);\n}\nconst series = Object.keys(groups).map(function (risk) {\n  return { name: risk, type: 'scatter', data: groups[risk], symbolSize: 9 };\n});\nreturn {\n  tooltip: { formatter: function (p) { const base = p.data[2] + ' · ' + p.data[0].toFixed(2) + ' лет · ' + p.data[1].toFixed(2) + '%'; return p.data[4] ? base + ' · оборот ' + Math.round(p.data[4]).toLocaleString('ru-RU') + ' /день' : base; } },\n  legend: { bottom: 0 },\n  xAxis: { type: 'value', name: 'Дюрация Маколея, лет' },\n  yAxis: { type: 'value', name: 'Доходность, %' },\n  series: series\n};",
           "renderer": "canvas"
         }
       },
@@ -238,15 +238,15 @@
         "targets": [
           {
             "refId": "A",
-            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    bond_category AS \"Категория\",\n    round(buy_price, 2) AS \"Цена, % номинала\",\n    buy_price_source AS \"Источник цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, валюта выпуска\",\n    if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS \"Лотов в бюджет (RUB)\",\n    if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS \"Остаток бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY buy_yield_to_put_or_maturity DESC, turnover DESC, trade_count DESC, secid\nLIMIT 20",
+            "rawSql": "SELECT\n    secid AS \"Тикер\",\n    short_name AS \"Выпуск\",\n    currency AS \"Валюта\",\n    issuer AS \"Эмитент\",\n    rating AS \"Рейтинг\",\n    credit_bucket AS \"Кредит\",\n    duration_bucket AS \"Дюрация\",\n    term_bucket AS \"Срок\",\n    bond_category AS \"Категория\",\n    round(buy_price, 2) AS \"Цена, % номинала\",\n    buy_price_source AS \"Источник цены\",\n    round(cost_total_per_lot, 2) AS \"Лот с НКД, валюта выпуска\",\n    if(currency = 'RUB', toUInt64(floor(toFloat64OrZero('${budget}') / cost_total_per_lot)), CAST(NULL AS Nullable(UInt64))) AS \"Лотов в бюджет (RUB)\",\n    if(currency = 'RUB', round(toFloat64OrZero('${budget}') - floor(toFloat64OrZero('${budget}') / cost_total_per_lot) * cost_total_per_lot, 2), CAST(NULL AS Nullable(Float64))) AS \"Остаток бюджета, ₽\",\n    round(avg_daily_turnover_7d, 2) AS \"Среднедневной оборот за 7 дней, валюта выпуска\",\n    round(toFloat64OrZero('${budget}') * 0.10, 2) AS \"Порог 10% бюджета, ₽\",\n    round(buy_yield_to_put_or_maturity, 2) AS \"Доходность к горизонту, %\",\n    round(buy_ytm, 2) AS \"YTM, %\",\n    round(buy_ytp, 2) AS \"YTP, %\",\n    round(buy_ytw, 2) AS \"YTW, %\",\n    round(current_yield, 2) AS \"Текущая купонная доходность, %\",\n    round(buy_duration, 2) AS \"Дюрация, лет\",\n    multiIf('${horizon}' = '1', coupon_due_1d_per_lot,\n            '${horizon}' = '7', coupon_due_7d_per_lot,\n            coupon_due_30d_per_lot) AS \"Купон в окне на лот\",\n    coupon_entitlement_status AS \"Статус купона\",\n    liquidity_status AS \"Ликвидность\",\n    round(spread_bp, 1) AS \"Спред, б.п.\",\n    risk_flags AS \"Флаги риска\",\n    calculation_status AS \"Статус\"\nFROM v_bond_calculator\nWHERE is_screenable = 1 AND is_clean_structure = 1\n  AND buy_price IS NOT NULL AND cost_total_per_lot \u003e 0\n  AND ${yield_metric} IS NOT NULL\n  AND (currency != 'RUB' OR (cost_total_per_lot \u003c= toFloat64OrZero('${budget}')\n        AND coalesce(avg_daily_turnover_7d, 0) \u003e= toFloat64OrZero('${budget}') * 0.10))\n  AND ('${class}' = 'Все'\n        OR ('${class}' = 'ОФЗ' AND instrument_class = 'ofz_bond')\n        OR ('${class}' = 'Корпоративные' AND instrument_class = 'corporate_bond')\n        OR ('${class}' = 'ВДО-proxy' AND vdo_candidate = 1))\n    AND ('${currency}' = 'Все' OR currency = '${currency}')\n    AND ('${credit}' = 'Все' OR credit_bucket = '${credit}')\n    AND ('${duration}' = 'Все' OR duration_bucket = '${duration}')\n    AND ('${structure}' = 'Все' OR structure_bucket = '${structure}')\n    AND ('${category}' = 'Все' OR bond_category = '${category}')\n    AND ('${quality}' = 'Все' OR quality_bucket = '${quality}'\n         OR ('${quality}' = 'not_ok' AND startsWith(quality_bucket, 'not_ok:')))\nORDER BY ${yield_metric} DESC NULLS LAST, turnover DESC, trade_count DESC, secid\nLIMIT if(toUInt32OrZero('${top_n}') \u003e 0, toUInt32OrZero('${top_n}'), 20)",
             "editorType": "sql",
             "format": 1,
             "queryType": "table",
             "pluginVersion": "4.3.2"
           }
         ],
-        "title": "TOP-N среза: что помещается в бюджет",
-        "description": "TOP-20 по доходности к put/погашению на дневной цене Transaq внутри выбранных фильтров и категории выпуска. Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (floating_coupon_projected). Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
+        "title": "TOP-N среза: бюджет и ликвидность",
+        "description": "TOP-N по выбранной переменной метрике доходности внутри выбранных фильтров и категории выпуска. Для RUB оставлены выпуски, где хотя бы один лот помещается в $budget и среднедневной оборот по дневным свечам Transaq за 7 завершённых дней не меньше 10% $budget (общий объём, стороны сделки в свечах нет; volume — лоты, дни без свечи = 0; для FX — в валюте выпуска). Лоты и остаток считаются от $budget; купон в окне — календарное событие, право на купон зависит от не собранной в данных даты фиксации. У флоатеров будущие купоны — расчёт по траектории ключевой ставки и прогнозу ЦБ (floating_coupon_projected). Доходность и бюджет — до налогов и комиссий; это не рекомендация.",
         "transparent": false,
         "datasource": {
           "type": "grafana-clickhouse-datasource",
@@ -384,10 +384,70 @@
           "name": "budget",
           "label": "Свободные средства, ₽",
           "skipUrlSync": false,
-          "description": "Бюджет для расчёта числа лотов; комиссии и налоги не учитываются",
+          "description": "Бюджет для расчёта числа лотов и порога ликвидности 10% (RUB); комиссии и налоги не учитываются",
           "query": "100000",
           "multi": false,
           "allowCustomValue": true,
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "textbox",
+          "name": "top_n",
+          "label": "Сколько бумаг в TOP-N",
+          "skipUrlSync": false,
+          "description": "Число строк панели TOP-N; 0 или пусто — 20",
+          "query": "20",
+          "multi": false,
+          "allowCustomValue": true,
+          "includeAll": false,
+          "auto": false,
+          "auto_min": "10s",
+          "auto_count": 30
+        },
+        {
+          "type": "custom",
+          "name": "yield_metric",
+          "label": "Сортировка по доходности",
+          "skipUrlSync": false,
+          "description": "Метрика доходности для сортировки TOP-N и оси Y графика: к горизонту (put/погашение), YTM (эффективная, с реинвестированием купонов), YTP, YTW или текущая купонная доходность (без реинвестирования)",
+          "query": "К горизонту (put/погашение) : buy_yield_to_put_or_maturity, YTM к погашению (с реинвестированием купонов) : buy_ytm, YTP к put-оферте : buy_ytp, YTW (min YTM/YTC) : buy_ytw, Текущая купонная доходность : current_yield",
+          "current": {
+            "selected": true,
+            "text": "К горизонту (put/погашение)",
+            "value": "buy_yield_to_put_or_maturity"
+          },
+          "multi": false,
+          "allowCustomValue": false,
+          "options": [
+            {
+              "selected": true,
+              "text": "К горизонту (put/погашение)",
+              "value": "buy_yield_to_put_or_maturity"
+            },
+            {
+              "selected": false,
+              "text": "YTM к погашению (с реинвестированием купонов)",
+              "value": "buy_ytm"
+            },
+            {
+              "selected": false,
+              "text": "YTP к put-оферте",
+              "value": "buy_ytp"
+            },
+            {
+              "selected": false,
+              "text": "YTW (min YTM/YTC)",
+              "value": "buy_ytw"
+            },
+            {
+              "selected": false,
+              "text": "Текущая купонная доходность",
+              "value": "current_yield"
+            }
+          ],
           "includeAll": false,
           "auto": false,
           "auto_min": "10s",

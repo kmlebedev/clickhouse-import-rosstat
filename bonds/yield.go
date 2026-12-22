@@ -79,6 +79,7 @@ const bondYieldDdl = `CREATE TABLE IF NOT EXISTS %s (
     fits_horizon_1d UInt8,
     fits_horizon_7d UInt8,
     fits_horizon_30d UInt8,
+    avg_daily_turnover_7d Nullable(Float64),
     updated_at DateTime('Europe/Moscow')
 ) ENGINE = ReplacingMergeTree(updated_at)
 ORDER BY (date, secid)`
@@ -113,6 +114,7 @@ var bondYieldMigrateColumns = []string{
 	"ADD COLUMN IF NOT EXISTS fits_horizon_1d UInt8 DEFAULT 0 AFTER principal_due_30d",
 	"ADD COLUMN IF NOT EXISTS fits_horizon_7d UInt8 DEFAULT 0 AFTER fits_horizon_1d",
 	"ADD COLUMN IF NOT EXISTS fits_horizon_30d UInt8 DEFAULT 0 AFTER fits_horizon_7d",
+	"ADD COLUMN IF NOT EXISTS avg_daily_turnover_7d Nullable(Float64) AFTER fits_horizon_30d",
 }
 
 type bondYield struct{}
@@ -216,6 +218,7 @@ type bondYieldRow struct {
 	FitsHorizon1d           uint8
 	FitsHorizon7d           uint8
 	FitsHorizon30d          uint8
+	AvgDailyTurnover7d      *float64
 	UpdatedAt               time.Time
 }
 
@@ -308,7 +311,8 @@ func (s *bondYield) Import(ctx context.Context, conn driver.Conn) (count int64, 
 			nullableFloatPtr(row.BuyModifiedDuration), nullableTime(row.NextCouponDate), nullableInt32Ptr(row.DaysToNextCoupon),
 			nullableFloatPtr(row.CouponDue1d), nullableFloatPtr(row.CouponDue7d), nullableFloatPtr(row.CouponDue30d),
 			nullableFloatPtr(row.PrincipalDue1d), nullableFloatPtr(row.PrincipalDue7d), nullableFloatPtr(row.PrincipalDue30d),
-			row.FitsHorizon1d, row.FitsHorizon7d, row.FitsHorizon30d, row.UpdatedAt,
+			row.FitsHorizon1d, row.FitsHorizon7d, row.FitsHorizon30d,
+			nullableFloatPtr(row.AvgDailyTurnover7d), row.UpdatedAt,
 		); err != nil {
 			_ = rows.Close()
 			_ = batch.Abort()

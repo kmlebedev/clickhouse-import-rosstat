@@ -68,7 +68,7 @@ var vBondYield = util.View{
        y.buy_ytw, y.buy_yield_to_put_or_maturity, y.buy_duration, y.buy_modified_duration,
        y.next_coupon_date, y.days_to_next_coupon, y.coupon_due_1d, y.coupon_due_7d, y.coupon_due_30d,
        y.principal_due_1d, y.principal_due_7d, y.principal_due_30d,
-       y.fits_horizon_1d, y.fits_horizon_7d, y.fits_horizon_30d, y.updated_at
+       y.fits_horizon_1d, y.fits_horizon_7d, y.fits_horizon_30d, y.avg_daily_turnover_7d, y.updated_at
 FROM bond_yield_daily AS y FINAL
 INNER JOIN (
     SELECT secid, max(date) AS date
@@ -102,7 +102,7 @@ var vCorporateFxBondYield = util.View{
        buy_ytw, buy_yield_to_put_or_maturity, buy_duration, buy_modified_duration,
        next_coupon_date, days_to_next_coupon, coupon_due_1d, coupon_due_7d, coupon_due_30d,
        principal_due_1d, principal_due_7d, principal_due_30d,
-       fits_horizon_1d, fits_horizon_7d, fits_horizon_30d, updated_at
+       fits_horizon_1d, fits_horizon_7d, fits_horizon_30d, avg_daily_turnover_7d, updated_at
 FROM v_bond_yield
 WHERE board = 'TQCB' AND currency NOT IN ('', 'RUB') AND instrument_type = 'corporate_bond'
   AND (maturity_date IS NULL OR maturity_date > today())`,
@@ -199,6 +199,7 @@ func bondYieldColumnComments() map[string]string {
 		"fits_horizon_1d":              "1 — есть погашение/амортизация/put в окне 1 день; не гарантия права на купон",
 		"fits_horizon_7d":              "1 — есть погашение/амортизация/put в окне 7 дней",
 		"fits_horizon_30d":             "1 — есть погашение/амортизация/put в окне 30 дней",
+		"avg_daily_turnover_7d":        "Оценка среднедневного оборота по дневным свечам Transaq за 7 завершённых календарных дней до даты расчёта: Σ(close × volume × face_value/100 × lot_size) / 7, в валюте выпуска; volume — лоты, стороны сделки в свечах нет; дни без свечи = 0; NULL — нет свечей, номинала или лота",
 		"updated_at":                   "Время записи строки (Europe/Moscow); версия ReplacingMergeTree",
 	}
 }
